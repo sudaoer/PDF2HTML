@@ -132,6 +132,18 @@
             {% if block.asset %}<img class="table-fallback" src="{{ block.asset }}" alt="原始表格，第 {{ block.page }} 页" loading="lazy">{% endif %}
             <span class="page-marker">{{ block.page_label }}</span>
           </section>
+          {% elif block.kind == 'algorithm' %}
+          <section class="algorithm-block pair" id="{{ block.id }}" data-page="{{ block.page }}">
+            <div class="target algorithm-text" lang="zh-CN">{{ block.target_html | safe }}</div>
+            <div class="source algorithm-text" lang="en">{{ block.source_html | safe }}</div>
+            {% if block.caption_source_html or block.caption_target_html %}
+            <div class="algorithm-caption pair">
+              <div class="target" lang="zh-CN">{{ block.caption_target_html | safe }}</div>
+              <div class="source" lang="en">{{ block.caption_source_html | safe }}</div>
+            </div>
+            {% endif %}
+            <span class="page-marker">{{ block.page_label }}</span>
+          </section>
           {% elif block.kind in ['equation', 'code', 'reference'] %}
           <section class="source-only {{ block.kind }}" id="{{ block.id }}" data-page="{{ block.page }}" lang="en">
             {{ block.source_html | safe }}

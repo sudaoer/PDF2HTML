@@ -5,8 +5,15 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from fastapi.testclient import TestClient
+from markdown_it import MarkdownIt
 
-from pdf2html.bundle import BundleError, PaperBundle, build_bundle, render_bundle_markdown
+from pdf2html.bundle import (
+    BundleError,
+    PaperBundle,
+    build_bundle,
+    render_algorithm_markdown,
+    render_bundle_markdown,
+)
 from pdf2html.bundle_verify import BundleVerificationError, verify_bundle
 from pdf2html.document import build_document, write_document, write_translation_tasks
 from pdf2html.layout import LayoutOverrideError, apply_layout_overrides, block_fingerprint
@@ -25,6 +32,7 @@ from pdf2html.models import (
 from pdf2html.render import (
     _parse_equation,
     build_layout_preview,
+    render_algorithm,
     render_equation,
     render_markdown,
 )
@@ -722,18 +730,21 @@ def test_mineru_v2_code_preserves_body_and_caption(tmp_path: Path, kind: str) ->
         content_list_path=path,
     )
     block = document.blocks[0]
-    assert block.kind == "code"
+    assert block.kind == kind
     assert block.source == code
     assert block.caption_source == caption
     assert block.bbox == [1, 2, 3, 4]
-    assert not block.segment_id
+    assert block.segment_id == ("b0001.text" if kind == "algorithm" else "")
     assert block.caption_segment_id == "b0001.caption"
 
     task_dir = tmp_path / "tasks"
     translation_dir = tmp_path / "translations"
     task_paths = write_translation_tasks(document, task_dir)
     task = TranslationFile.model_validate(read_json(task_paths[0]))
-    assert {entry.id for entry in task.translations} == {"meta.title", "b0001.caption"}
+    expected_ids = {"meta.title", "b0001.caption"}
+    if kind == "algorithm":
+        expected_ids.add("b0001.text")
+    assert {entry.id for entry in task.translations} == expected_ids
     caption_entry = next(entry for entry in task.translations if entry.id == "b0001.caption")
     assert caption_entry.source == caption
     assert caption_entry.source_hash == hash_text(caption)
@@ -747,7 +758,11 @@ def test_mineru_v2_code_preserves_body_and_caption(tmp_path: Path, kind: str) ->
     assert verify_bundle(result.bundle_path)["status"] == "passed"
     for language in ("en", "zh-CN"):
         markdown = (result.paper_dir / f"paper.{language}.md").read_text(encoding="utf-8")
-        assert f"```text\n{code}\n```" in markdown
+        if kind == "code":
+            assert f"```text\n{code}\n```" in markdown
+        else:
+            assert "> &nbsp;&nbsp;&nbsp;&nbsp;return value;" in markdown
+            assert "````text" not in markdown
         assert (caption if language == "en" else f"译文：{caption}") in markdown
 
 
@@ -1864,3 +1879,207 @@ def test_staged_layout_can_be_finalized_without_zotero(
     assert manifest.status == "awaiting_layout_review"
     document, _ = _assert_current_layout(manifest)
     assert document.blocks[0].source == "Body"
+
+
+def test_algorithm_math_translation_preview_bundle_and_search(tmp_path: Path) -> None:
+    content_path = tmp_path / 'content.json'
+    source = 'Algorithm 1 Training.\nfor $t = 1, 2$ do\n    Update $Y_t = X_t \\beta$.\nend for'
+    target = '算法 1 训练。\n对于 $t = 1, 2$ 执行\n    更新 $Y_t = X_t \\beta$。\n循环结束'
+    atomic_write_json(content_path, [{'type': 'algorithm', 'text': source, 'page_idx': 2}])
+    document = build_document(
+        job_id='algorithm-job', metadata=PaperMetadata(title='Training'),
+        source=source_reference(), content_list_path=content_path,
+    )
+    block = document.blocks[0]
+    assert block.kind == 'algorithm'
+    segment = next(item for item in document.segments if item.id == block.segment_id)
+    assert segment.role == 'algorithm'
+    assert segment.protected == ['$t = 1, 2$', '$Y_t = X_t \\beta$']
+    task_dir = tmp_path / 'tasks'
+    translation_dir = tmp_path / 'translations'
+    write_translation_tasks(document, task_dir)
+    fill_tasks(task_dir, translation_dir)
+    translations = load_translations(document, translation_dir)
+    translations[block.segment_id] = target
+    result = build_bundle(
+        document, translations, content_list_path=content_path, library_root=tmp_path / 'library',
+    )
+    assert verify_bundle(result.bundle_path)['status'] == 'passed'
+    chinese = (result.paper_dir / 'paper.zh-CN.md').read_text(encoding='utf-8')
+    assert '> &nbsp;&nbsp;&nbsp;&nbsp;更新 $Y_t = X_t \\beta$。' in chinese
+    assert '````' not in chinese
+    parser = MarkdownIt('commonmark', {'html': True})
+    assert not any(token.type in {'fence', 'code_block'} for token in parser.parse(chinese))
+    rendered = render_algorithm(target)
+    assert rendered.count('class="algorithm-line"') == 4
+    assert 'padding-inline-start: 4ch' in rendered
+    assert rendered.count('<math') == 2
+    assert '<pre>' not in rendered
+    preview = build_layout_preview(
+        document, content_list_path=content_path, preview_root=tmp_path / 'preview',
+    ).read_text(encoding='utf-8')
+    assert 'algorithm-line' in preview
+    assert 'padding-inline-start: 4ch' in preview
+    assert '<math' in preview
+    bundle = PaperBundle.model_validate(read_json(result.bundle_path))
+    index = SearchIndex()
+    index.sync({bundle.paper_id: bundle})
+    assert index.search('更新', 10)[0]['block_id'] == block.id
+
+
+def test_algorithm_lines_use_inline_markup_and_tab_stops() -> None:
+    rendered = render_algorithm('# Algorithm\n1. Update $x$\n \tReturn $y$\n\nend')
+    assert '<h1>' not in rendered
+    assert '<ol>' not in rendered
+    assert '<pre>' not in rendered
+    assert rendered.count('class="algorithm-line"') == 5
+    assert 'padding-inline-start: 4ch' in rendered
+    assert '<br>' in rendered
+
+
+def test_algorithm_markup_is_literal_and_math_tokens_preserve_tabs() -> None:
+    source = (
+        '# Algorithm\n1. First\n9. Ninth\n> Return\n \tUpdate $x\t+y$.\n'
+        '<img src=x onerror=alert(1)>'
+    )
+    markdown = render_algorithm_markdown(source)
+    assert '$x\t+y$' in markdown
+    assert '> &nbsp;&nbsp;&nbsp;&nbsp;Update' in markdown
+    assert '> 1\\. First' in markdown
+    assert '> 9\\. Ninth' in markdown
+    parser = MarkdownIt('commonmark', {'html': True})
+    parsed = parser.parse(markdown)
+    assert not any(token.type in {'heading_open', 'ordered_list_open', 'fence'} for token in parsed)
+    assert sum(token.type == 'blockquote_open' for token in parsed) == 1
+    rendered_markdown = parser.render(markdown)
+    assert '<img' not in rendered_markdown
+    assert '1. First' in rendered_markdown
+    assert '9. Ninth' in rendered_markdown
+    rendered = render_algorithm(source)
+    assert '<img' not in rendered
+    assert '&lt;img' in rendered
+    assert '<math' in rendered
+
+
+def test_algorithm_markdown_preserves_inline_markup_and_escapes_setext() -> None:
+    source = '**Algorithm 1**\n*Step* `value`\n===\n--\n---\n***\n~~~python'
+    markdown = render_algorithm_markdown(source)
+    rendered = MarkdownIt('commonmark', {'html': True}).render(markdown)
+    assert '<strong>Algorithm 1</strong>' in rendered
+    assert '<em>Step</em> <code>value</code>' in rendered
+    assert '<h1>' not in rendered
+    assert '<h2>' not in rendered
+    assert '<hr' not in rendered
+    assert '<pre>' not in rendered
+
+
+def test_algorithm_markdown_hardbreaks_have_no_trailing_whitespace() -> None:
+    markdown = render_algorithm_markdown('Input: $X$\n    Update $Y$.\nOutput: model')
+    assert all(line == line.rstrip(' \t') for line in markdown.splitlines())
+    tokens = MarkdownIt('commonmark', {'html': True}).parse(markdown)
+    assert sum(
+        child.type == 'hardbreak' for token in tokens for child in (token.children or [])
+    ) == 2
+    assert '> &nbsp;&nbsp;&nbsp;&nbsp;Update $Y$.\\\n' in markdown
+
+
+@pytest.mark.parametrize(
+    'latex', [r'\text{<svg/onload=alert(1)>}', r'\text{<mtext onclick="alert(1)">x</mtext>}'],
+)
+def test_algorithm_math_cannot_inject_elements_or_event_attributes(latex: str) -> None:
+    rendered = render_algorithm(f'Update ${latex}$.')
+    assert '<svg' not in rendered
+    assert '<mtext onclick=' not in rendered
+    assert 'math-fallback' in rendered
+    assert '&lt;' in rendered
+
+
+@pytest.mark.parametrize('operator', ['max', 'min'])
+def test_algorithm_arg_operators_render_without_modifying_source(operator: str) -> None:
+    formula = rf'\hat{{y}}_b = \arg\{operator}_{{c}} q_b(c)'
+    source = f'Update ${formula}$.'
+    rendered = render_algorithm(source)
+    assert 'math-fallback' not in rendered
+    assert '<mo>arg</mo>' in rendered
+    assert operator in rendered
+    assert f'${formula}$' in render_algorithm_markdown(source)
+
+
+def test_algorithm_group_preserves_source_order_and_provenance() -> None:
+    blocks = [
+        DocumentBlock(id='a', kind='paragraph', page=1, source='Input: data', bbox=[1, 1, 9, 2]),
+        DocumentBlock(id='b', kind='equation', page=1, source='Y=X\\beta', bbox=[2, 3, 8, 4]),
+        DocumentBlock(id='c', kind='paragraph', page=1, source='Output: model', bbox=[1, 5, 9, 6]),
+    ]
+    overrides = LayoutOverrides(
+        job_id='group-job', source_sha256='a' * 64, content_sha256='b' * 64,
+        operations=[LayoutOperation(
+            op='group', kind='algorithm', targets=[target_for(block) for block in reversed(blocks)],
+            reason='已对照源 PDF 核对算法边界。',
+        )],
+    )
+    grouped, count = apply_layout_overrides(blocks, overrides)
+    assert count == 1
+    assert len(grouped) == 1
+    assert grouped[0].id == 'a'
+    assert grouped[0].kind == 'algorithm'
+    assert grouped[0].source == 'Input: data\n$Y=X\\beta$\nOutput: model'
+    assert grouped[0].bbox == [1, 1, 9, 6]
+    assert grouped[0].extra['origin_block_ids'] == ['a', 'b', 'c']
+    assert grouped[0].extra['origin_pages'] == [1, 1, 1]
+    assert grouped[0].extra['origin_bboxes'] == [block.bbox for block in blocks]
+    assert blocks[0].kind == 'paragraph'
+    stale = overrides.model_copy(deep=True)
+    stale.operations[0].targets[1].block_hash = '0' * 64
+    with pytest.raises(LayoutOverrideError, match='content hash changed'):
+        apply_layout_overrides(blocks, stale)
+
+
+@pytest.mark.parametrize('mutation', ['page', 'bbox', 'media', 'caption', 'crop'])
+def test_algorithm_group_rejects_invalid_members_and_options(mutation: str) -> None:
+    blocks = [
+        DocumentBlock(id='a', kind='paragraph', page=0, source='Input', bbox=[1, 1, 9, 2]),
+        DocumentBlock(id='b', kind='paragraph', page=0, source='Output', bbox=[1, 3, 9, 4]),
+    ]
+    if mutation == 'page':
+        blocks[1].page = 1
+    elif mutation == 'bbox':
+        blocks[1].bbox = []
+    elif mutation == 'media':
+        blocks[1].asset = 'image.png'
+    elif mutation == 'caption':
+        blocks[1].caption_source = 'A caption'
+    operation = LayoutOperation(
+        op='group', kind='algorithm', targets=[target_for(block) for block in blocks],
+        reason='核对算法范围。', source_crop=[0, 0, 10, 10] if mutation == 'crop' else None,
+    )
+    overrides = LayoutOverrides(
+        job_id='group-job', source_sha256='a' * 64, content_sha256='b' * 64,
+        operations=[operation],
+    )
+    with pytest.raises(LayoutOverrideError):
+        apply_layout_overrides(blocks, overrides)
+
+
+def test_code_can_be_explicitly_reclassified_as_algorithm(tmp_path: Path) -> None:
+    path = tmp_path / 'content.json'
+    atomic_write_json(path, [{'type': 'code', 'code_body': 'Sample $X$.', 'bbox': [1, 2, 3, 4]}])
+    original = build_document(
+        job_id='reviewed-algorithm', metadata=PaperMetadata(title='Training'),
+        source=source_reference(), content_list_path=path,
+    )
+    overrides = LayoutOverrides(
+        job_id=original.job_id, source_sha256='a' * 64, content_sha256='b' * 64,
+        operations=[LayoutOperation(
+            op='reclassify', kind='algorithm', targets=[target_for(original.blocks[0])],
+            reason='源 PDF 证实该块为算法伪代码。',
+        )],
+    )
+    updated = build_document(
+        job_id=original.job_id, metadata=original.metadata, source=original.source,
+        content_list_path=path, overrides=overrides,
+    )
+    assert updated.blocks[0].kind == 'algorithm'
+    assert updated.blocks[0].segment_id == 'b0001.text'
+    assert updated.segments[-1].role == 'algorithm'
+    assert updated.segments[-1].protected == ['$X$']

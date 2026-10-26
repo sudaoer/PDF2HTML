@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { renderEquation, renderRich } from "./rendering";
+import { renderAlgorithm, renderEquation, renderRich } from "./rendering";
 import type { DocumentBlock, ReaderMode } from "./types";
 
 const props = defineProps<{
@@ -140,6 +140,21 @@ const media = (asset: string) => {
     :data-page="block.page + 1"
   >
     <div class="equation-scroll" v-html="renderEquation(block.source)" />
+    <span class="page-marker">{{ pages }}</span>
+  </section>
+
+  <section
+    v-else-if="block.kind === 'algorithm'"
+    :id="block.id"
+    class="algorithm-block pair"
+    :data-page="block.page + 1"
+  >
+    <div class="target algorithm-text" lang="zh-CN" v-html="renderAlgorithm(target)" />
+    <div class="source algorithm-text" lang="en" v-html="renderAlgorithm(block.source)" />
+    <div v-if="block.caption_source" class="algorithm-caption pair">
+      <div class="target" lang="zh-CN" v-html="renderRich(captionTarget)" />
+      <div class="source" lang="en" v-html="renderRich(block.caption_source)" />
+    </div>
     <span class="page-marker">{{ pages }}</span>
   </section>
 

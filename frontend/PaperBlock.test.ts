@@ -164,3 +164,53 @@ it("renders the reviewed caption below a code block", () => {
   expect(wrapper.find(".code-caption .target").text()).toBe("图 4：分配策略。");
   expect(wrapper.find(".code-caption .source").text()).toBe("Fig. 4: Allocation strategy.");
 });
+
+describe("算法块", () => {
+  it("显示对应译文与原文、公式和循环缩进", () => {
+    const block: DocumentBlock = {
+      ...heading(0),
+      id: "algorithm-1",
+      kind: "algorithm",
+      source: "Algorithm 1\nfor $t = 1, 2$ do\n    Set $Y_t = X_t$\nend for",
+      segment_id: "algorithm-1.text",
+      caption_source: "Algorithm caption.",
+      caption_segment_id: "algorithm-1.caption",
+    };
+    const wrapper = mount(PaperBlock, {
+      props: {
+        block,
+        mode: "bilingual",
+        paperId: "paper",
+        translations: {
+          [block.segment_id]: "算法 1\n对 $t = 1, 2$ 循环\n    令 $Y_t = X_t$\n结束循环",
+          [block.caption_segment_id]: "算法说明。",
+        },
+        media: {},
+      },
+    });
+    expect(wrapper.find(".algorithm-block").attributes("id")).toBe("algorithm-1");
+    expect(wrapper.find(".target.algorithm-text").attributes("lang")).toBe("zh-CN");
+    expect(wrapper.find(".target.algorithm-text").text()).toContain("结束循环");
+    expect(wrapper.find(".source.algorithm-text").text()).toContain("end for");
+    expect(wrapper.findAll(".algorithm-line")).toHaveLength(8);
+    expect(wrapper.findAll(".katex")).toHaveLength(4);
+    expect(wrapper.find(".algorithm-text .algorithm-line:nth-child(3)").attributes("style"))
+      .toContain("padding-inline-start: 4ch");
+    expect(wrapper.find(".algorithm-caption .target").text()).toBe("算法说明。");
+    expect(wrapper.find("pre, code").exists()).toBe(false);
+  });
+
+  it("普通代码中的数学标记继续原样显示", () => {
+    const wrapper = mount(PaperBlock, {
+      props: {
+        block: { ...heading(0), kind: "code", source: "    value = '$x^2$'", segment_id: "" },
+        mode: "target",
+        paperId: "paper",
+        translations: {},
+        media: {},
+      },
+    });
+    expect(wrapper.find("pre code").element.textContent).toBe("    value = '$x^2$'");
+    expect(wrapper.find(".katex, .algorithm-text").exists()).toBe(false);
+  });
+});

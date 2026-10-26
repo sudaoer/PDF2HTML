@@ -6,6 +6,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from latex2mathml.converter import convert as latex_to_mathml
@@ -25,6 +26,12 @@ RAW_TEX_IN_MATHML = re.compile(
     re.IGNORECASE,
 )
 EQUATION_TAG_COMMAND = re.compile(r"(?<!\\)\\tag(?P<star>\*)?(?![A-Za-z])")
+SAFE_MATHML_TAGS = {
+    "math", "mrow", "mn", "mo", "mi", "mtext", "ms", "mspace", "mfrac", "msqrt", "mroot",
+    "mstyle", "merror", "mpadded", "mphantom", "mfenced", "menclose", "msub", "msup",
+    "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none",
+    "mtable", "mlabeledtr", "mtr", "mtd",
+}
 
 
 class RenderError(RuntimeError):
@@ -39,8 +46,8 @@ class _EquationParts:
     invalid_tag: bool = False
 
 
-def _markdown_renderer() -> MarkdownIt:
-    renderer = MarkdownIt("commonmark", {"html": True, "linkify": False})
+def _markdown_renderer(*, allow_html: bool = True) -> MarkdownIt:
+    renderer = MarkdownIt("commonmark", {"html": allow_html, "linkify": False})
     renderer.enable("table")
     return renderer
 
@@ -167,12 +174,25 @@ def _normalize_latex_for_mathml(value: str) -> str:
     return "".join(normalized)
 
 
-def _mathml(latex: str, *, display: bool) -> str:
+def _validate_mathml(value: str) -> None:
+    root = ElementTree.fromstring(value)
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] not in SAFE_MATHML_TAGS:
+            raise ValueError("MathML contains an unsafe element.")
+        for attribute in node.attrib:
+            name = attribute.rsplit("}", 1)[-1].casefold()
+            if name.startswith("on") or name in {"href", "style", "src"}:
+                raise ValueError("MathML contains an unsafe attribute.")
+
+
+def _mathml(latex: str, *, display: bool, safe: bool = False) -> str:
     value = latex.strip()
     try:
         result = latex_to_mathml(_normalize_latex_for_mathml(value))
         if RAW_TEX_IN_MATHML.search(result):
             raise ValueError("MathML contains an unparsed TeX control sequence.")
+        if safe:
+            _validate_mathml(result)
     except Exception:  # noqa: BLE001 - malformed model output must remain readable
         klass = "math-display math-fallback" if display else "math-inline math-fallback"
         return f'<code class="{klass}">{html.escape(value)}</code>'
@@ -184,7 +204,7 @@ def _mathml(latex: str, *, display: bool) -> str:
     return f'<span class="{klass}">{result}</span>'
 
 
-def render_markdown(value: str) -> str:
+def render_markdown(value: str, *, inline: bool = False, allow_html: bool = True) -> str:
     if not value.strip():
         return ""
     replacements: list[str] = []
@@ -195,13 +215,15 @@ def render_markdown(value: str) -> str:
         replacement = _mathml(
             display_text if display_text is not None else inline_text or "",
             display=display_text is not None,
+            safe=not allow_html,
         )
         index = len(replacements)
         replacements.append(replacement)
         return f"MATHPLACEHOLDER{index}TOKEN"
 
     protected = MATH_PATTERN.sub(replace_math, value)
-    rendered = _markdown_renderer().render(protected)
+    renderer = _markdown_renderer(allow_html=allow_html)
+    rendered = renderer.renderInline(protected) if inline else renderer.render(protected)
     for index, replacement in enumerate(replacements):
         rendered = rendered.replace(f"MATHPLACEHOLDER{index}TOKEN", replacement)
     return rendered
@@ -212,6 +234,22 @@ def render_inline(value: str) -> str:
     if rendered.startswith("<p>") and rendered.endswith("</p>"):
         return rendered[3:-4]
     return rendered
+
+
+def render_algorithm(value: str) -> str:
+    lines = []
+    for line in value.splitlines():
+        content = line.lstrip(" \t")
+        indent = len(line[: len(line) - len(content)].expandtabs(4))
+        content = MATH_PATTERN.sub(
+            lambda match: re.sub(r"\\arg(?![A-Za-z])", r"\\operatorname{arg}", match[0]), content
+        )
+        lines.append(
+            f'<div class="algorithm-line" style="padding-inline-start: {indent}ch">'
+            f'{render_markdown(content, inline=True, allow_html=False) if content else "<br>"}'
+            '</div>'
+        )
+    return "".join(lines)
 
 
 def _link_endnote_markers(
@@ -378,6 +416,8 @@ def _build_paper_page(
             source_html = render_equation(block.source)
         elif block.kind == "code":
             source_html = f"<pre><code>{html.escape(block.source)}</code></pre>"
+        elif block.kind == "algorithm":
+            source_html = render_algorithm(block.source)
         elif block.source:
             source_html = _link_endnote_markers(
                 render_markdown(block.source),
@@ -386,7 +426,11 @@ def _build_paper_page(
             )
         if block.segment_id:
             target_html = _link_endnote_markers(
-                render_markdown(translations.get(block.segment_id, "")),
+                (
+                    render_algorithm(translations.get(block.segment_id, ""))
+                    if block.kind == "algorithm"
+                    else render_markdown(translations.get(block.segment_id, ""))
+                ),
                 page=block.page,
                 endnote_links=endnote_links,
             )

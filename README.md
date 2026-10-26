@@ -81,6 +81,14 @@ pixi run pdf2html prepare --tag pdf2html
 
 标题归一化会同时哈希 MinerU 的 content list 与 `middle.json` 行级结构。论文元数据标题是唯一的 `h1`，正文主节从 `h2` 开始；`layout_report.json` 的 `heading_outline` 会列出每个标题的原始层级、最终层级、对齐方式和判定来源。自动判定优先使用明确的十进制编号与可信 MinerU 层级，只有在栏内居中/左对齐证据形成稳定分组时才推断 `h2`/`h3`。
 
+数学伪代码使用独立的 `algorithm` 块：保留原有行序、缩进和行号，逐行渲染公式，
+自然语言进入翻译任务。MinerU 标为普通代码的算法，须对照源 PDF 后通过
+`reclassify` 改为 `algorithm`。阅读器提供中英文算法文本，Markdown 导出保留公式和
+步骤结构；真正的 `code` 块继续按原文代码显示。
+算法被拆成多个文本或公式块时，可用 `group` 并指定 `kind: "algorithm"` 合并同页
+目标。该操作核对每个原块的指纹，按文档顺序保留首块 ID，并记录原块 ID、页码与
+bbox；不接受图分组的图注、标签和裁图参数。合并后的正文仍通过独立文本校正核对。
+
 修改或新增 override 后重新生成预览：
 
 ```powershell

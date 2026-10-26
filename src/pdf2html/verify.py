@@ -11,7 +11,7 @@ from .util import atomic_write_json
 
 SUBFIGURE_ONLY = re.compile(r"^\s*\([a-z]\)\s*$", re.IGNORECASE)
 FIGURE_CAPTION = re.compile(r"\b(?:Figure|Fig\.)\s+\d+\b", re.IGNORECASE)
-TEXT_KINDS = {"paragraph", "heading", "list", "aside", "page_footnote"}
+TEXT_KINDS = {"paragraph", "heading", "list", "aside", "page_footnote", "algorithm"}
 DUPLICATE_LIST_MARKER = re.compile(
     r"^\s*[-+*]\s+(?:[-+*]|[•◦▪●○])\s+",
     re.MULTILINE,

@@ -1,6 +1,44 @@
 import { describe, expect, it } from "vitest";
 
-import { renderEquation, renderRich } from "./rendering";
+import { renderAlgorithm, renderEquation, renderRich } from "./rendering";
+
+describe("算法渲染", () => {
+  it("保留步骤、空行和缩进，并逐行渲染公式", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderAlgorithm([
+      "Algorithm 1 Iterative self-training.",
+      "for $t = 1, \\ldots, K$ do",
+      "    1. Set $Y_t \\leftarrow X_t \\widehat{\\beta}_{t-1}$.",
+      "\t\tUpdate $\\widehat{\\beta}_t$.",
+      "",
+      "end for",
+    ].join("\n"));
+
+    const lines = [...container.querySelectorAll<HTMLElement>(".algorithm-line")];
+    expect(lines).toHaveLength(6);
+    expect(lines[2].style.paddingInlineStart).toBe("4ch");
+    expect(lines[3].style.paddingInlineStart).toBe("8ch");
+    expect(lines[2].textContent).toMatch(/^1\. Set /);
+    expect(lines[4].querySelector("br")).not.toBeNull();
+    expect(container.querySelectorAll(".katex")).toHaveLength(3);
+    expect(container.querySelector("pre, code, ol, li, h1, .katex-error")).toBeNull();
+  });
+
+  it("将算法中的 HTML 保留为文本", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderAlgorithm('    Set $x^2$ <img src="x" onerror="alert(1)">');
+    expect(container.querySelector("img, [onerror]")).toBeNull();
+    expect(container.textContent).toContain('<img src="x" onerror="alert(1)">');
+    expect(container.querySelectorAll(".katex")).toHaveLength(1);
+  });
+
+  it("按四列制表位计算混合空格与制表符的缩进", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderAlgorithm(" \tSet $x$\r\n  \t\tSet $y$");
+    const lines = [...container.querySelectorAll<HTMLElement>(".algorithm-line")];
+    expect(lines.map((line) => line.style.paddingInlineStart)).toEqual(["4ch", "8ch"]);
+  });
+});
 
 describe("safe rendering", () => {
   it("renders math without accepting source HTML", () => {

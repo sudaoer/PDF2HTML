@@ -282,6 +282,17 @@ th { background: var(--accent-soft); }
 .table-fallback { margin-top: 1rem; opacity: .8; }
 pre { overflow-x: auto; padding: 0; background: transparent; font-size: .8em; }
 pre, code { font-family: ui-monospace, "Cascadia Mono", monospace; }
+.algorithm-block { display: grid; gap: .75rem; }
+.algorithm-text {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: .6rem;
+  border-block: 1px solid var(--line);
+  overflow-x: auto;
+}
+.algorithm-line { min-width: 0; min-height: 1.72em; overflow-wrap: anywhere; }
+.algorithm-line .katex, .algorithm-line .math-inline { white-space: nowrap; }
+.algorithm-caption { display: grid; gap: .25rem; font-weight: 600; }
 .math-display {
   display: block;
   width: 100%;

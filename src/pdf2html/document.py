@@ -134,7 +134,6 @@ def _normalize_v2_entry(raw: dict[str, Any], page_index: int) -> dict[str, Any]:
         )
     elif kind in {"code", "algorithm"}:
         normalized.update(
-            type="code",
             code_body=_rich_text(content.get(f"{kind}_content")),
             code_caption=_rich_text(content.get(f"{kind}_caption")),
         )
@@ -838,7 +837,9 @@ def _primitive_blocks(entries: list[dict[str, Any]]) -> list[DocumentBlock]:
 
 
 def _drop_empty_blocks(blocks: list[DocumentBlock]) -> tuple[list[DocumentBlock], int]:
-    text_kinds = {"paragraph", "heading", "list", "reference", "aside", "page_footnote"}
+    text_kinds = {
+        "paragraph", "heading", "list", "reference", "aside", "page_footnote", "algorithm",
+    }
     retained = [
         block
         for block in blocks
@@ -1064,7 +1065,7 @@ def _assign_segments(
     for block in rendered_blocks:
         if is_front_matter_duplicate(block):
             continue
-        if block.kind in {"heading", "paragraph", "list"}:
+        if block.kind in {"heading", "paragraph", "list", "algorithm"}:
             block.segment_id = add_segment(f"{block.id}.text", block.kind, block.source)
         elif block.kind == "table":
             block.segment_id = add_segment(f"{block.id}.table", "table", block.source)

@@ -155,6 +155,10 @@ export function renderRich(value: string, allowTable = false): string {
   if (allowTable && /<table[\s>]/i.test(value)) {
     return renderSafeTable(value);
   }
+  return renderMarkdown(value);
+}
+
+function renderMarkdown(value: string, inline = false): string {
   const replacements: string[] = [];
   const protectedText = value.replace(
     mathPattern,
@@ -165,11 +169,24 @@ export function renderRich(value: string, allowTable = false): string {
       return `PDFTWOHTMLMATHTOKEN${index}END`;
     },
   );
-  let rendered = markdown.render(protectedText);
+  let rendered = inline ? markdown.renderInline(protectedText) : markdown.render(protectedText);
   replacements.forEach((replacement, index) => {
     rendered = rendered.replace(`PDFTWOHTMLMATHTOKEN${index}END`, replacement);
   });
   return DOMPurify.sanitize(rendered);
+}
+
+export function renderAlgorithm(value: string): string {
+  if (!value.trim()) return "";
+  return value.split(/\r?\n/).map((line) => {
+    const whitespace = /^[ \t]*/.exec(line)?.[0] ?? "";
+    const indentation = [...whitespace].reduce(
+      (width, character) => width + (character === "\t" ? 4 - width % 4 : 1),
+      0,
+    );
+    const content = renderMarkdown(line.slice(whitespace.length), true) || "<br>";
+    return `<div class="algorithm-line" style="padding-inline-start: ${indentation}ch">${content}</div>`;
+  }).join("");
 }
 
 export function renderEquation(value: string): string {

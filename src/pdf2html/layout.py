@@ -28,6 +28,7 @@ ALLOWED_RECLASSIFICATIONS = {
     "table",
     "equation",
     "code",
+    "algorithm",
     "reference",
     "front_note",
     "endnote",
@@ -227,6 +228,53 @@ def ensure_source_crop_media(
             raise LayoutOverrideError("source_crop media no longer matches the reviewed crop.")
 
 
+def _group_algorithm(
+    blocks: list[DocumentBlock], operation: LayoutOperation,
+) -> list[DocumentBlock]:
+    target_ids = [target.id for target in operation.targets]
+    if len(target_ids) < 2 or len(set(target_ids)) != len(target_ids):
+        raise LayoutOverrideError("An algorithm group requires at least two unique targets.")
+    if (
+        operation.caption_from or operation.labels is not None
+        or operation.source_crop is not None or operation.level is not None
+    ):
+        raise LayoutOverrideError("Algorithm groups cannot specify figure or heading options.")
+    selected = [block for block in blocks if block.id in target_ids]
+    if len(selected) != len(target_ids):
+        raise LayoutOverrideError("An algorithm group refers to a block changed earlier.")
+    allowed = {"heading", "paragraph", "list", "equation", "code", "algorithm"}
+    if any(
+        block.kind not in allowed or not block.source.strip() or block.asset or block.members
+        or block.caption_source or block.footnote_source
+        for block in selected
+    ):
+        raise LayoutOverrideError("Algorithm groups require text blocks without media or captions.")
+    if len({block.page for block in selected}) != 1:
+        raise LayoutOverrideError("Grouped algorithm blocks must be on the same PDF page.")
+    if any(len(block.bbox) != 4 for block in selected):
+        raise LayoutOverrideError("Every grouped algorithm block needs a four-value bbox.")
+    grouped = selected[0].model_copy(deep=True)
+    grouped.kind = "algorithm"
+    grouped.level = 0
+    grouped.source = "\n".join(
+        f"${block.source}$" if block.kind == "equation" else block.source
+        for block in selected
+    )
+    grouped.bbox = _union_bbox(selected)
+    grouped.extra.update(
+        {
+            "origin_block_ids": [block.id for block in selected],
+            "origin_pages": [block.page for block in selected],
+            "origin_bboxes": [block.bbox for block in selected],
+            "override": True,
+        }
+    )
+    first_index = next(index for index, block in enumerate(blocks) if block.id in target_ids)
+    remaining = [block for block in blocks if block.id not in target_ids]
+    remaining.insert(first_index, grouped)
+    return remaining
+
+
 def _group(
     blocks: list[DocumentBlock],
     operation: LayoutOperation,
@@ -235,6 +283,10 @@ def _group(
     asset_root: Path | None = None,
     source_sha256: str = "",
 ) -> list[DocumentBlock]:
+    if operation.kind == "algorithm":
+        return _group_algorithm(blocks, operation)
+    if operation.kind not in {"", "figure_group", "figure"}:
+        raise LayoutOverrideError("group requires a supported kind.")
     target_ids = [target.id for target in operation.targets]
     minimum_targets = 1 if operation.source_crop is not None else 2
     if len(target_ids) < minimum_targets or len(set(target_ids)) != len(target_ids):

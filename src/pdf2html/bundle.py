@@ -23,6 +23,9 @@ MEDIA_TYPES = {
     ".webp": "image/webp",
 }
 SAFE_ATTRIBUTE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+ALGORITHM_MATH_PATTERN = re.compile(
+    r"\$\$.*?\$\$|(?<!\\)\$[^$\n]+?\$|\\\(.*?\\\)|\\\[.*?\\\]"
+)
 
 
 class BundleError(RuntimeError):
@@ -201,6 +204,29 @@ def _translated(
     return source
 
 
+def render_algorithm_markdown(value: str) -> str:
+    lines = []
+    for line in value.splitlines():
+        content = line.lstrip(" \t")
+        indent = len(line[: len(line) - len(content)].expandtabs(4))
+        parts = []
+        cursor = 0
+        for match in ALGORITHM_MATH_PATTERN.finditer(content):
+            parts.extend((html.escape(content[cursor : match.start()], quote=False), match[0]))
+            cursor = match.end()
+        parts.append(html.escape(content[cursor:], quote=False))
+        escaped = "".join(parts)
+        if re.match(
+            r"^(?:#{1,6}(?=[ \t]|$)|[*+\-](?=[ \t]|$)|`{3,}|~{3,})", escaped
+        ) or re.fullmatch(
+            r"(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|[=\-]+[ \t]*", escaped
+        ):
+            escaped = "\\" + escaped
+        escaped = re.sub(r"^(\d{1,9})([.)])(?=[ \t]|$)", r"\1\\\2", escaped)
+        lines.append(f"> {'&nbsp;' * indent}{escaped or '&nbsp;'}")
+    return "\\\n".join(lines) + "\n\n"
+
+
 def render_bundle_markdown(
     document: Document,
     translations: dict[str, str],
@@ -296,6 +322,8 @@ def render_bundle_markdown(
             chunks.append(f"$$\n{block.source}\n$$\n\n")
         elif block.kind == "code":
             chunks.append(f"````text\n{block.source}\n````\n\n")
+        elif block.kind == "algorithm":
+            chunks.append(render_algorithm_markdown(value))
         elif block.kind == "figure_group":
             for member in block.members:
                 chunks.append(
