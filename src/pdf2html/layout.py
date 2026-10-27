@@ -282,6 +282,7 @@ def _group(
     source_pdf: Path | None = None,
     asset_root: Path | None = None,
     source_sha256: str = "",
+    reviewed_captions: dict[str, str] | None = None,
 ) -> list[DocumentBlock]:
     if operation.kind == "algorithm":
         return _group_algorithm(blocks, operation)
@@ -315,7 +316,12 @@ def _group(
     if operation.caption_from not in target_ids:
         raise LayoutOverrideError("group.caption_from must name one of the grouped targets.")
     caption_block = next(block for block in figures if block.id == operation.caption_from)
-    _, caption = _caption_parts(caption_block)
+    caption_input = caption_block
+    if reviewed_captions is not None and caption_block.id in reviewed_captions:
+        caption_input = caption_block.model_copy(
+            update={"caption_source": reviewed_captions[caption_block.id]}
+        )
+    _, caption = _caption_parts(caption_input)
     if not caption:
         raise LayoutOverrideError("The selected caption source has no group caption.")
     if operation.source_crop is not None:
@@ -456,6 +462,7 @@ def _drop(blocks: list[DocumentBlock], operation: LayoutOperation) -> list[Docum
 def apply_layout_overrides(
     blocks: list[DocumentBlock], overrides: LayoutOverrides | None,
     *, source_pdf: Path | None = None, asset_root: Path | None = None,
+    reviewed_captions: dict[str, str] | None = None,
 ) -> tuple[list[DocumentBlock], int]:
     if overrides is None:
         return blocks, 0
@@ -480,6 +487,7 @@ def apply_layout_overrides(
             result = _group(
                 result, operation, source_pdf=source_pdf, asset_root=asset_root,
                 source_sha256=overrides.source_sha256,
+                reviewed_captions=reviewed_captions,
             )
         elif operation.op == "move":
             result = _move(result, operation)

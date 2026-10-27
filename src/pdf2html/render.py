@@ -399,7 +399,8 @@ def _build_paper_page(
                 block
                 for index, block in enumerate(stream_blocks[:introduction_index])
                 if (
-                    (
+                    block.kind not in {"paragraph", "heading"}
+                    or (
                         not document.metadata.abstract
                         and abstract_index is not None
                         and index >= abstract_index

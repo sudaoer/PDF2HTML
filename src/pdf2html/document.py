@@ -721,8 +721,15 @@ def build_document(
         }
         for block in grouped_blocks
     ]
+    reviewed_blocks, _ = apply_text_corrections(grouped_blocks, text_corrections)
+    reviewed_captions = {
+        corrected.id: corrected.caption_source
+        for corrected, original in zip(reviewed_blocks, grouped_blocks, strict=True)
+        if corrected.caption_source != original.caption_source
+    }
     overridden_blocks, override_count = apply_layout_overrides(
-        grouped_blocks, overrides, source_pdf=source_pdf, asset_root=content_list_path.parent
+        grouped_blocks, overrides, source_pdf=source_pdf, asset_root=content_list_path.parent,
+        reviewed_captions=reviewed_captions,
     )
     corrected_blocks, correction_count = apply_text_corrections(
         overridden_blocks, text_corrections, target_blocks=grouped_blocks

@@ -99,9 +99,12 @@ def figures() -> list[DocumentBlock]:
 
 
 @pytest.mark.parametrize("panel_count", [2, 4])
-@pytest.mark.parametrize("correct_caption", [False, True])
+@pytest.mark.parametrize(
+    ("correct_caption", "missing_caption"),
+    [(False, False), (True, False), (True, True)],
+)
 def test_explicit_labels_group_chart_assets_with_empty_captions(
-    tmp_path: Path, panel_count: int, correct_caption: bool
+    tmp_path: Path, panel_count: int, correct_caption: bool, missing_caption: bool
 ) -> None:
     image_dir = tmp_path / "images"
     image_dir.mkdir()
@@ -117,7 +120,8 @@ def test_explicit_labels_group_chart_assets_with_empty_captions(
                 "img_path": asset,
                 "page_idx": 0,
                 "bbox": [x, y, x + 90, y + 90],
-                "chart_caption": [caption] if index == panel_count - 1 else [],
+                "chart_caption": [caption]
+                if index == panel_count - 1 and not missing_caption else [],
                 "chart_footnote": ["Shared note."] if index == panel_count - 1 else [],
             }
         )
@@ -143,7 +147,7 @@ def test_explicit_labels_group_chart_assets_with_empty_captions(
     )
     assert [block.caption_source for block in initial.blocks] == [
         *([""] * (panel_count - 1)),
-        caption,
+        "" if missing_caption else caption,
     ]
     labels = {
         block.id: f"({chr(ord('a') + index)})"
@@ -180,8 +184,27 @@ def test_explicit_labels_group_chart_assets_with_empty_captions(
     assert caption_segment.source == expected_caption
     assert group.footnote_source == "Shared note."
     assert initial.blocks[0].caption_source == ""
-    assert initial.blocks[-1].caption_source == caption
+    assert initial.blocks[-1].caption_source == ("" if missing_caption else caption)
     assert structure_report(document)["status"] == "passed"
+
+    if missing_caption:
+        assert corrections is not None
+        stale_corrections = corrections.model_copy(deep=True)
+        stale_corrections.corrections[0].target.block_hash = "c" * 64
+        with pytest.raises(TextCorrectionError, match="content changed"):
+            build_document(
+                job_id="reviewed-panels", metadata=metadata, source=source,
+                content_list_path=content_path, content_sha256=content_hash,
+                overrides=overrides, text_corrections=stale_corrections,
+            )
+        stale_overrides = overrides.model_copy(deep=True)
+        stale_overrides.operations[0].targets[0].block_hash = "c" * 64
+        with pytest.raises(LayoutOverrideError, match="content hash changed"):
+            build_document(
+                job_id="reviewed-panels", metadata=metadata, source=source,
+                content_list_path=content_path, content_sha256=content_hash,
+                overrides=stale_overrides, text_corrections=corrections,
+            )
 
 
 @pytest.mark.parametrize(

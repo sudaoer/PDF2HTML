@@ -94,6 +94,7 @@ const visibleBlocks = computed(() => {
   );
   return [
     ...bodyBlocks.slice(0, introduction).filter((block, index) =>
+        !["paragraph", "heading"].includes(block.kind) ||
         (!document.metadata.abstract && index >= abstract) ||
         (section >= 0 && index >= section) ||
         String(block.extra.front_matter_role ?? "") === "keywords" ||

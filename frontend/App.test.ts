@@ -452,6 +452,51 @@ describe("application routes", () => {
     },
   );
 
+  it.each(["Introduction", "1. Introduction"])(
+    "保留 %s 前的图表与计算内容，同时去除重复前言文本",
+    async (introduction) => {
+      history.pushState({}, "", "/papers/opening-content/");
+      const block = (id: string, kind: string, source = "", level = 0) => ({
+        id, kind, source, level, page: 0, segment_id: "", asset: "",
+        caption_source: "", caption_segment_id: "", footnote_source: "",
+        footnote_segment_id: "", members: [], layout: "auto", extra: {},
+      });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+        schema_version: 1, bundle_revision: "sha256:opening", paper_id: "opening-content",
+        job_id: "job", media: [],
+        translations: [{ id: "meta.abstract", source_hash: "a", target: "摘要内容。" }],
+        document: {
+          job_id: "job",
+          metadata: {
+            title: "Opening figure paper", creators: [], date: "", publication: "", doi: "",
+            url: "", abstract: "Summary text.", tags: [],
+          },
+          segments: [], front_matter_notes: [], endnotes: [],
+          blocks: [
+            block("authors", "paragraph", "Author names."),
+            block("duplicate", "paragraph", "Summary text."),
+            { ...block("opening-figure", "figure"), asset: "figure.png", caption_source: "Figure 1" },
+            block("opening-table", "table", "<table><tr><td>Result</td></tr></table>"),
+            block("opening-equation", "equation", "x = 1"),
+            block("opening-algorithm", "algorithm", "Return x"),
+            block("intro", "heading", introduction, 2),
+          ],
+        },
+      })));
+      const wrapper = mount(App);
+      await flushPromises();
+      for (const id of [
+        "opening-figure", "opening-table", "opening-equation", "opening-algorithm", "intro",
+      ]) {
+        expect(wrapper.find(`.paper-body #${id}`).exists()).toBe(true);
+      }
+      for (const id of ["authors", "duplicate"]) {
+        expect(wrapper.find(`.paper-body #${id}`).exists()).toBe(false);
+      }
+      expect(wrapper.findAll("h1")).toHaveLength(1);
+    },
+  );
+
   it("renders HTTP search excerpts without interpreting markup", async () => {
     history.pushState({}, "", "/");
     vi.stubGlobal(
