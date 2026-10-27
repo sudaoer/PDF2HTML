@@ -5,12 +5,39 @@ import PaperBlock from "./PaperBlock.vue";
 import { renderRich } from "./rendering";
 import type {
   PaperBundle,
+  PaperDocument,
   ReaderMode,
   SearchResponse,
   SearchResult,
   ShelfPaper,
   ShelfResponse,
 } from "./types";
+
+function retainedAbstractBlocks(document: PaperDocument): Set<string> {
+  const normalize = (value: string) => {
+    const text = new DOMParser().parseFromString(value, "text/html").body.textContent || "";
+    return text.toLowerCase().replace(/[\s\p{P}]/gu, "");
+  };
+  const introduction = document.blocks.findIndex((block) =>
+    block.kind === "heading" &&
+    block.source.replace(/^(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+\.)\s*/, "").trim().toLowerCase() === "introduction",
+  );
+  const abstract = document.blocks.findIndex((block, index) =>
+    index < introduction && (
+      (block.kind === "heading" && normalize(block.source) === "abstract") ||
+      (block.kind === "paragraph" && /^\s*Abstract\b/i.test(block.source))
+    ),
+  );
+  if (abstract < 0) return new Set();
+  const blocks = document.blocks.slice(abstract, introduction);
+  const source = blocks.map((block, index) => block.kind === "paragraph"
+    ? (index === 0 ? block.source.replace(/^\s*Abstract\b/i, "") : block.source)
+    : "",
+  ).join(" ");
+  return normalize(source) === normalize(document.metadata.abstract)
+    ? new Set()
+    : new Set(blocks.map((block) => block.id));
+}
 
 type ShelfSort = "added-desc" | "added-asc" | "date-desc" | "date-asc" | "title-asc" | "title-desc";
 
@@ -69,8 +96,9 @@ function comparePapers(left: ShelfPaper, right: ShelfPaper): number {
 const visibleBlocks = computed(() => {
   const document = bundle.value?.document;
   if (!document) return [];
+  const sourceAbstract = retainedAbstractBlocks(document);
   const bodyBlocks = document.blocks.filter(
-    (block) => !["document_title", "abstract_heading", "abstract_body"].includes(
+    (block) => sourceAbstract.has(block.id) || !["document_title", "abstract_heading", "abstract_body"].includes(
       String(block.extra.front_matter_role ?? ""),
     ),
   );
@@ -94,6 +122,7 @@ const visibleBlocks = computed(() => {
   );
   return [
     ...bodyBlocks.slice(0, introduction).filter((block, index) =>
+        sourceAbstract.has(block.id) ||
         !["paragraph", "heading"].includes(block.kind) ||
         (!document.metadata.abstract && index >= abstract) ||
         (section >= 0 && index >= section) ||

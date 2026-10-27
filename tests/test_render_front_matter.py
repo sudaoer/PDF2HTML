@@ -109,3 +109,66 @@ def test_preview_preserves_content_before_introduction_without_an_extra_section(
     for block_id in ["authors", "duplicate"]:
         assert f'id="{block_id}"' not in preview
     assert preview.count("Summary text.") == 1
+
+
+@pytest.mark.parametrize(
+    ("marker", "matches"),
+    [("heading", True), ("heading", False), ("paragraph", True),
+     ("paragraph", False), ("none", False)],
+)
+def test_preview_only_deduplicates_a_matching_explicit_pdf_abstract(
+    tmp_path: Path, marker: str, matches: bool
+) -> None:
+    paragraphs = [
+        "Pseudo-labels are confident predictions made on unlabeled target data by a "
+        "classifier trained on labeled source data.",
+        "Our key insight is that pseudo-labels are naturally imbalanced due to intrinsic "
+        "data similarity, even when a model is trained on balanced source data and "
+        "evaluated on balanced target data.",
+        "Validated by extensive experimentation, our simple debiased learning delivers "
+        "significant accuracy gains over the state-of-the-art on ImageNet-1K: 26% for "
+        "semi-supervised learning with 0.2% annotations and 9% for zero-shot learning.",
+    ]
+    metadata_abstract = (
+        "<p>" + " &nbsp; ".join(text.upper() for text in paragraphs).replace("-", " ") + "</p>"
+        if matches else
+        "We propose DebiasMatch. DebiasMatch significantly outperforms previous "
+        "state-of-the-arts by more than 26% and 10.5% on semi-supervised learning "
+        "and zero-shot learning tasks respectively."
+    )
+    blocks = [DocumentBlock(id="authors", kind="paragraph", page=0, source="Author names.")]
+    if marker == "heading":
+        blocks.append(DocumentBlock(
+            id="pdf-abstract", kind="heading", page=0, source="Abstract", level=2,
+            extra={"front_matter_role": "abstract_heading"},
+        ))
+    blocks.extend(
+        DocumentBlock(
+            id=f"b000{index + 4}", kind="paragraph", page=0,
+            source=("Abstract: " if marker == "paragraph" and index == 0 else "") + text,
+        ) for index, text in enumerate(paragraphs)
+    )
+    blocks.append(DocumentBlock(
+        id="intro", kind="heading", page=0, source="1. Introduction", level=2,
+    ))
+    document = Document(
+        job_id="abstract-versions",
+        metadata=PaperMetadata(title="Debiased Learning", abstract=metadata_abstract),
+        source=SourceReference(
+            library_prefix="users/0", item_key="ABCD2345", item_version=1,
+            attachment_key="EFGH6789", attachment_version=1,
+            original_path="paper.pdf", sha256="a" * 64,
+        ),
+        blocks=blocks, segments=[],
+    )
+    preview = build_layout_preview(
+        document, content_list_path=tmp_path / "content_list.json",
+        preview_root=tmp_path / "preview",
+    ).read_text(encoding="utf-8")
+    retained = not matches and marker != "none"
+    for block_id in ["b0004", "b0005", "b0006"]:
+        assert (f'id="{block_id}"' in preview) == retained
+    if marker == "heading":
+        assert ('id="pdf-abstract"' in preview) == retained
+    assert 'id="authors"' not in preview
+    assert 'id="intro"' in preview

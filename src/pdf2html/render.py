@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import re
 import shutil
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -347,6 +348,40 @@ def build_layout_preview(
     )
 
 
+def _retained_abstract_blocks(document: Document) -> set[str]:
+    def normalize(value: str) -> str:
+        text = html.unescape(re.sub(r"<[^>]*>", "", value)).lower()
+        return "".join(
+            character for character in text
+            if not character.isspace() and not unicodedata.category(character).startswith("P")
+        )
+
+    introduction = next((
+        index for index, block in enumerate(document.blocks)
+        if block.kind == "heading" and re.sub(
+            r"^(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+\.)\s*", "", block.source
+        ).strip().lower() == "introduction"
+    ), len(document.blocks))
+    if introduction == len(document.blocks):
+        return set()
+    abstract = next((
+        index for index, block in enumerate(document.blocks[:introduction])
+        if (block.kind == "heading" and normalize(block.source) == "abstract")
+        or (block.kind == "paragraph" and re.match(r"^\s*Abstract\b", block.source, re.I))
+    ), None)
+    if abstract is None:
+        return set()
+    blocks = document.blocks[abstract:introduction]
+    source = " ".join(
+        re.sub(r"^\s*Abstract\b", "", block.source, flags=re.I)
+        if index == 0 else block.source
+        for index, block in enumerate(blocks) if block.kind == "paragraph"
+    )
+    if normalize(source) == normalize(document.metadata.abstract):
+        return set()
+    return {block.id for block in blocks}
+
+
 def _build_paper_page(
     document: Document,
     translations: dict[str, str],
@@ -360,7 +395,11 @@ def _build_paper_page(
     blocks: list[dict[str, Any]] = []
     toc: list[dict[str, Any]] = []
     endnote_links = {(note.page, note.marker): note.id for note in document.endnotes if note.marker}
-    stream_blocks = [block for block in document.blocks if not is_front_matter_duplicate(block)]
+    source_abstract = _retained_abstract_blocks(document)
+    stream_blocks = [
+        block for block in document.blocks
+        if block.id in source_abstract or not is_front_matter_duplicate(block)
+    ]
     introduction_index = next(
         (
             index
@@ -399,7 +438,8 @@ def _build_paper_page(
                 block
                 for index, block in enumerate(stream_blocks[:introduction_index])
                 if (
-                    block.kind not in {"paragraph", "heading"}
+                    block.id in source_abstract
+                    or block.kind not in {"paragraph", "heading"}
                     or (
                         not document.metadata.abstract
                         and abstract_index is not None

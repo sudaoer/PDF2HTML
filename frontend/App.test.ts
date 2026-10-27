@@ -497,6 +497,63 @@ describe("application routes", () => {
     },
   );
 
+  it.each([
+    { marker: "heading", matches: true },
+    { marker: "heading", matches: false },
+    { marker: "paragraph", matches: true },
+    { marker: "paragraph", matches: false },
+    { marker: "none", matches: false },
+  ])("仅对归一化相同的显式PDF摘要去重：$marker/$matches", async ({ marker, matches }) => {
+    history.pushState({}, "", "/papers/abstract-versions/");
+    const paragraphs = [
+      "Pseudo-labels are confident predictions made on unlabeled target data by a classifier trained on labeled source data.",
+      "Our key insight is that pseudo-labels are naturally imbalanced due to intrinsic data similarity, even when a model is trained on balanced source data and evaluated on balanced target data.",
+      "Validated by extensive experimentation, our simple debiased learning delivers significant accuracy gains over the state-of-the-art on ImageNet-1K: 26% for semi-supervised learning with 0.2% annotations and 9% for zero-shot learning.",
+    ];
+    const abstract = matches
+      ? `<p>${paragraphs.map((text) => text.toUpperCase()).join(" &nbsp; ").replaceAll("-", " ")}</p>`
+      : "We propose DebiasMatch. DebiasMatch significantly outperforms previous state-of-the-arts by more than 26% and 10.5% on semi-supervised learning and zero-shot learning tasks respectively.";
+    const block = (id: string, kind: string, source: string, level = 0, role = "") => ({
+      id, kind, source, level, page: 0, segment_id: "", asset: "",
+      caption_source: "", caption_segment_id: "", footnote_source: "",
+      footnote_segment_id: "", members: [], layout: "auto",
+      extra: role ? { front_matter_role: role } : {},
+    });
+    const blocks = [block("authors", "paragraph", "Author names.")];
+    if (marker === "heading") {
+      blocks.push(block("pdf-abstract", "heading", "Abstract", 2, "abstract_heading"));
+    }
+    paragraphs.forEach((text, index) => blocks.push(block(
+      `b000${index + 4}`, "paragraph",
+      `${marker === "paragraph" && index === 0 ? "Abstract: " : ""}${text}`,
+    )));
+    blocks.push(block("intro", "heading", "1. Introduction", 2));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      schema_version: 1, bundle_revision: "sha256:abstract", paper_id: "abstract-versions",
+      job_id: "job", media: [],
+      translations: [{ id: "meta.abstract", source_hash: "a", target: "元数据摘要译文。" }],
+      document: {
+        job_id: "job",
+        metadata: {
+          title: "Debiased Learning", creators: [], date: "", publication: "", doi: "",
+          url: "", abstract, tags: [],
+        },
+        segments: [], front_matter_notes: [], endnotes: [], blocks,
+      },
+    })));
+    const wrapper = mount(App);
+    await flushPromises();
+    const retained = !matches && marker !== "none";
+    for (const id of ["b0004", "b0005", "b0006"]) {
+      expect(wrapper.find(`.paper-body #${id}`).exists()).toBe(retained);
+    }
+    if (marker === "heading") {
+      expect(wrapper.find(".paper-body #pdf-abstract").exists()).toBe(retained);
+    }
+    expect(wrapper.find(".paper-body #authors").exists()).toBe(false);
+    expect(wrapper.find(".paper-body #intro").exists()).toBe(true);
+  });
+
   it("renders HTTP search excerpts without interpreting markup", async () => {
     history.pushState({}, "", "/");
     vi.stubGlobal(
