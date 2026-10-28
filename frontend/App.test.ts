@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App.vue";
 import type { ShelfPaper } from "./types";
@@ -42,6 +42,10 @@ const sortablePapers = [
 function shelfPayload(papers: ShelfPaper[]) {
   return { schema_version: 1, library_revision: "sha256:test", papers, errors: [] };
 }
+
+beforeEach(() => {
+  window.localStorage?.clear();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

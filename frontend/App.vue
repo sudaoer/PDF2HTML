@@ -41,6 +41,24 @@ function retainedAbstractBlocks(document: PaperDocument): Set<string> {
 
 type ShelfSort = "added-desc" | "added-asc" | "date-desc" | "date-asc" | "title-asc" | "title-desc";
 
+function savedShelfSort(): ShelfSort {
+  try {
+    const saved = window.localStorage?.getItem("pdf2html-shelf-sort");
+    switch (saved) {
+      case "added-desc":
+      case "added-asc":
+      case "date-desc":
+      case "date-asc":
+      case "title-asc":
+      case "title-desc":
+        return saved;
+    }
+  } catch {
+    // 浏览器存储不可用时使用默认排序。
+  }
+  return "added-desc";
+}
+
 function savedTheme(): string {
   try {
     return window.localStorage?.getItem("pdf2html-theme") || "light";
@@ -56,7 +74,7 @@ const error = ref("");
 const shelf = ref<ShelfResponse | null>(null);
 const bundle = ref<PaperBundle | null>(null);
 const query = ref("");
-const shelfSort = ref<ShelfSort>("added-desc");
+const shelfSort = ref<ShelfSort>(savedShelfSort());
 const matches = ref<string[] | null>(null);
 const searchResults = ref<SearchResult[]>([]);
 const mode = ref<ReaderMode>("bilingual");
@@ -201,6 +219,13 @@ function applyTheme(): void {
 }
 
 watch(query, () => void search());
+watch(shelfSort, (value) => {
+  try {
+    window.localStorage?.setItem("pdf2html-shelf-sort", value);
+  } catch {
+    // 浏览器存储不可用时仍可切换排序。
+  }
+});
 watch(theme, applyTheme);
 onMounted(() => {
   applyTheme();
