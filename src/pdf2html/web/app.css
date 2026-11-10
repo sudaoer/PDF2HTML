@@ -236,6 +236,7 @@ figure, .table-block, .source-only {
   background: transparent;
 }
 .source-only.reference {
+  overflow-wrap: anywhere;
   margin: 0 0 .75rem;
   padding: 0;
   border: 0;

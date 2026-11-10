@@ -236,12 +236,12 @@
     "src": "../node_modules/.pnpm/katex@0.16.47/node_modules/katex/dist/fonts/KaTeX_Typewriter-Regular.woff2"
   },
   "index.html": {
-    "file": "assets/index-DHxgYGbS.js",
+    "file": "assets/index-Bmg4B_fh.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "css": [
-      "assets/index-DSwE6zE7.css"
+      "assets/index-wbwoP8j5.css"
     ],
     "assets": [
       "assets/KaTeX_AMS-Regular-BQhdFMY1.woff2",
