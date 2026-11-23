@@ -160,7 +160,11 @@ CLI 的 `build` 和 `verify` 会对照已审阅文档与源 PDF 重现裁图；�
 }
 ```
 
-对人工分组的总图注进行校正时，仍以分组前 `caption_from` 块的前置条件绑定 `caption_source`，校正会应用到对应组合图的总图注。修改后重新运行 `layout`、视觉审查和 `finalize-layout`。源文字变更会使对应译文失效，须补全新的翻译任务，再运行 `build` 与 `verify`；不得直接编辑 MinerU 输出或生成的论文 bundle。
+人工分组或裁图的题注和注释，以分组前 `caption_from` 块的前置条件绑定
+`caption_source` 和 `footnote_source`。若源 PDF 证实 OCR 误将图内文字抽成一条注释，
+可将 `footnote_source` 校正的 `value` 设为空字符串以移除此条注释。
+修改后重新运行 `layout`、视觉审查和 `finalize-layout`。源文字变更会使对应译文失效，
+须补全新的翻译任务，再运行 `build` 与 `verify`。不得直接编辑 MinerU 输出或生成的论文 bundle。
 
 预览通过后锁定结构并生成翻译任务：
 

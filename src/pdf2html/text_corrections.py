@@ -64,7 +64,7 @@ def apply_text_corrections(
         if block_fingerprint(block) != target.block_hash:
             raise TextCorrectionError(f"Text correction target {target.id} content changed.")
         destination = current.get(target.id)
-        if destination is None and correction.field == "caption_source":
+        if destination is None and correction.field in {"caption_source", "footnote_source"}:
             groups = [
                 candidate
                 for candidate in blocks
@@ -89,7 +89,10 @@ def apply_text_corrections(
                 f"Duplicate text correction for {target.id}.{correction.field}."
             )
         seen.add(key)
-        if not correction.reason.strip() or not correction.value.strip():
+        removing_footnote = correction.field == "footnote_source" and correction.value == ""
+        if not correction.reason.strip() or (
+            not correction.value.strip() and not removing_footnote
+        ):
             raise TextCorrectionError(
                 f"Text correction for {target.id}.{correction.field} needs a reason and value."
             )

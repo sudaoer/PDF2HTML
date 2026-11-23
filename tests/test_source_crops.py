@@ -385,6 +385,10 @@ def test_crop_document_caption_correction_preview_and_bundle(
     if single_target:
         _select_single_figure(crop_case)
     source_pdf, content, _, overrides = crop_case
+    entries = json.loads(content.read_text())
+    entries[-1]["image_footnote"] = ["scene 1scene 2"]
+    atomic_write_json(content, entries)
+    overrides.content_sha256 = hash_file(content)
     source = SourceReference(
         library_prefix="users/0",
         item_key="ABCD2345",
@@ -409,6 +413,7 @@ def test_crop_document_caption_correction_preview_and_bundle(
     ]
     overrides.operations[0].caption_from = initial.blocks[-1].id
     origin = initial.blocks[-1]
+    assert origin.footnote_source == "scene 1scene 2"
     corrections = TextCorrections(
         job_id="source-crop",
         source_sha256=source.sha256,
@@ -419,7 +424,13 @@ def test_crop_document_caption_correction_preview_and_bundle(
                 field="caption_source",
                 value="Figure 6: Corrected complete caption.",
                 reason="源 PDF 图注逐字核对。",
-            )
+            ),
+            TextCorrection(
+                target=overrides.operations[0].targets[-1],
+                field="footnote_source",
+                value="",
+                reason="源 PDF 仅在图内标注场景，图外无此注释。",
+            ),
         ],
     )
     document = build_document(
@@ -433,6 +444,8 @@ def test_crop_document_caption_correction_preview_and_bundle(
     )
     assert document.blocks[0].caption_source == corrections.corrections[0].value
     assert document.blocks[0].caption_segment_id == f"{origin.id}.caption"
+    assert not document.blocks[0].footnote_source
+    assert not document.blocks[0].footnote_segment_id
     preview = build_layout_preview(
         document, content_list_path=content, preview_root=tmp_path / "preview"
     )
