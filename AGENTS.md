@@ -47,8 +47,9 @@
    `pixi run pdf2html layout --job <job-id>` 并检查刷新后的预览。不得削弱或绕过过期
    哈希、页码、bbox 或块指纹检查。将 `reclassify` 的目标设为 `heading` 时，必须
    包含经人工复核、范围为 1 至 6 的 `level`。
-   源 PDF 证实文本识别有误时，使用独立的 `text_corrections.json` 校正 `source` 或
-   `caption_source`；每项绑定 PDF、MinerU 与块指纹并记录核对原因。刷新布局后重新检查。
+   源 PDF 证实文本识别有误时，使用独立的 `text_corrections.json` 校正正文 `source`、
+   图表题注 `caption_source` 或已有图表注释 `footnote_source`。每项绑定 PDF、MinerU
+   与块指纹并记录核对原因。刷新布局后重新检查。
 5. 只有完成视觉检查后，才能运行
    `pixi run pdf2html finalize-layout --job <job-id>`。该操作会锁定已审阅布局并创建
    翻译任务。

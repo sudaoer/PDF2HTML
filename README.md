@@ -139,7 +139,9 @@ content list 同目录下独立的 `pdf2html-crops/`，不覆盖 MinerU 文件�
 CLI 的 `build` 和 `verify` 会对照已审阅文档与源 PDF 重现裁图；缺失媒体可以重建，已有媒体
 内容失配则失败。离线 bundle 核验继续只依赖 bundle 本身。
 
-源 PDF 证实 MinerU 文本识别有误时，在作业目录创建 `text_corrections.json`，逐项校正块的 `source` 或 `caption_source`。它与结构性 override 分开管理；每项使用最新 `layout_report.json` 中的 `override_targets` 作为目标，且必须填写核对原因：
+源 PDF 证实 MinerU 文本识别有误时，在作业目录创建 `text_corrections.json`，逐项校正块的
+`source`、`caption_source` 或已有的 `footnote_source`。它与结构性 override 分开管理。
+每项使用最新 `layout_report.json` 中的 `override_targets` 作为目标，并填写核对原因。
 
 ```json
 {

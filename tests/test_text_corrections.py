@@ -92,7 +92,7 @@ def test_corrected_table_is_the_translation_source(tmp_path: Path) -> None:
         content,
         [{"type": "table", "page_idx": 2, "bbox": [1, 2, 3, 4],
           "table_body": "<table><tr><td>V</td></tr></table>",
-          "table_caption": "Table I"}],
+          "table_caption": "Table I", "table_footnote": "V indicates both settings."}],
     )
     source = SourceReference(
         library_prefix="users/0", item_key="a", item_version=1,
@@ -102,12 +102,26 @@ def test_corrected_table_is_the_translation_source(tmp_path: Path) -> None:
         job_id="paper", metadata=PaperMetadata(title="Paper"), source=source,
         content_list_path=content,
     )
+    corrections = _corrections(initial.blocks[0])
+    corrections.corrections.append(TextCorrection(
+        target=corrections.corrections[0].target,
+        field="footnote_source",
+        value="✓ indicates both settings.",
+        reason="Checked against PDF page 3",
+    ))
     corrected = build_document(
         job_id="paper", metadata=PaperMetadata(title="Paper"), source=source,
-        content_list_path=content, text_corrections=_corrections(initial.blocks[0]),
+        content_list_path=content, text_corrections=corrections,
     )
     assert corrected.segments[1].source == "<table><tr><td>✓</td></tr></table>"
     assert corrected.segments[1].source_hash != initial.segments[1].source_hash
+    corrected_note = next(
+        segment for segment in corrected.segments
+        if segment.id == corrected.blocks[0].footnote_segment_id
+    )
+    original_note = next(segment for segment in initial.segments if segment.id == corrected_note.id)
+    assert corrected_note.source == "✓ indicates both settings."
+    assert corrected_note.source_hash != original_note.source_hash
 
 
 @pytest.mark.parametrize("kind", ["figure", "table", "figure_group"])

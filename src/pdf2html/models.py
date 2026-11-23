@@ -172,7 +172,7 @@ class LayoutOverrides(BaseModel):
 
 class TextCorrection(BaseModel):
     target: LayoutTarget
-    field: Literal["source", "caption_source"]
+    field: Literal["source", "caption_source", "footnote_source"]
     value: str
     reason: str
 
