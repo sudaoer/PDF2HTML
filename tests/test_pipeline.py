@@ -1849,9 +1849,11 @@ def test_finalized_document_hash_is_enforced(
 def test_staged_layout_can_be_finalized_without_zotero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from pdf2html import cli
     from pdf2html.cli import _assert_current_layout, _write_layout
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_verify_job_parse", lambda manifest: None)
     job_id = "staged-job"
     job_dir = tmp_path / ".work" / "jobs" / job_id
     job_dir.mkdir(parents=True)
@@ -1862,6 +1864,8 @@ def test_staged_layout_can_be_finalized_without_zotero(
         json.dumps([{"type": "text", "text": "Body", "page_idx": 0}]),
         encoding="utf-8",
     )
+    middle_path = job_dir / "middle_json.json"
+    atomic_write_json(middle_path, {})
     source = source_reference().model_copy(update={"sha256": hash_file(source_pdf)})
     manifest = JobManifest(
         job_id=job_id,
@@ -1871,7 +1875,10 @@ def test_staged_layout_can_be_finalized_without_zotero(
         workspace=str(tmp_path),
         metadata=PaperMetadata(title="Staged"),
         source=source,
-        mineru=MinerURecord(content_list_path=content_path.relative_to(tmp_path).as_posix()),
+        mineru=MinerURecord(
+            content_list_path=content_path.relative_to(tmp_path).as_posix(),
+            middle_json_path=middle_path.relative_to(tmp_path).as_posix(),
+        ),
     )
     atomic_write_json(job_dir / "manifest.json", manifest.model_dump(mode="json"))
     report = _write_layout(manifest)

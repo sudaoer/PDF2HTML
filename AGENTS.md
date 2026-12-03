@@ -1,7 +1,7 @@
 # PDF2HTML Codex 工作流
 
-本仓库由 Codex 代用户维护。只有在 Zotero PDF 已完成解析、翻译、构建和视觉核验后，
-一项论文处理任务才算完成。
+本仓库由 Codex 代用户维护。完整的论文处理任务包括 Zotero PDF 解析、翻译、构建、
+核验及归档发布。
 
 ## 仓库职责与语言
 
@@ -21,7 +21,7 @@
 - 将 Zotero 视为只读数据源，不得写入条目、标签、笔记或附件。
 - 只使用位于 `http://localhost:23119/api` 的 Zotero Local API，禁止直接读取
   `zotero.sqlite`。
-- 将附件复制到 `.work/` 后才能交给 MinerU，绝不修改 Zotero 管理的文件。
+- 将附件复制到 `.work/jobs/<job-id>/source.pdf` 后交给 MinerU，Zotero 管理的文件保持只读。
 - 在根仓库中保持 `.work/`、`output/` 和模型文件不受跟踪。
 - PDF 解析必须在本地进行。译文只能通过当前活跃的 Codex 会话处理，不得增加翻译
   API、密钥或凭据。
@@ -35,14 +35,15 @@
 
 ## 必须执行的论文工作流
 
-1. 运行 `pixi run pdf2html preflight`。
+1. 运行 `pixi run pdf2html preflight`。默认使用 NVIDIA CUDA 和 `standard` 档位。使用 CPU
+   时在 `pixi run` 后添加 `-e cpu`。预检和 `prepare` 使用同一环境和 `--tier`。
 2. 运行且只运行一个选择器，例如
-   `pixi run pdf2html prepare --item "Exact paper title"`。
-3. 对照源 PDF、MinerU 块、`layout_report.json`（包括 `heading_outline` 中的每一项）
-   以及命令报告的纯源语言布局预览，在桌面宽度和 `1024 CSS px` 平板横屏宽度下进行
-   检查。确认元数据标题是唯一的 H1，正文主节从 H2 开始，子节不跳级。不得直接编辑
-   预览 HTML 或最终 HTML。
-4. 如果确定性归一化仍不足，创建 `layout_overrides.json`，且只能使用经过核验的
+   `pixi run pdf2html prepare --item "Zotero 中的完整题名"`。
+3. 从命令输出找到 `layout_report.json` 和纯源语言预览。逐项核对 `heading_outline`，并
+   在 `1024` 和 `1440 CSS px` 下对照源 PDF 和 MinerU 块检查版面。确认元数据标题是唯一的
+   H1，正文主节从 H2 开始，子节不跳级。通过校订文件重新生成预览和最终产物。
+4. 如果确定性归一化仍不足，在 `.work/jobs/<job-id>/` 下创建 `layout_overrides.json`，
+   且只能使用经过核验的
    `group`、`move`、`reclassify` 和 `drop` 操作。随后运行
    `pixi run pdf2html layout --job <job-id>` 并检查刷新后的预览。不得削弱或绕过过期
    哈希、页码、bbox 或块指纹检查。将 `reclassify` 的目标设为 `heading` 时，必须
@@ -53,21 +54,25 @@
 5. 只有完成视觉检查后，才能运行
    `pixi run pdf2html finalize-layout --job <job-id>`。该操作会锁定已审阅布局并创建
    翻译任务。
-6. 阅读命令报告的 `translation_tasks` 目录下每一个 JSON 文件。
-7. 在 `translations` 下创建或补全对应文件，保留每个片段的 ID 和 `source_hash`，
-   将每个 `target: null` 替换为忠实的简体中文译文。已经预填并复用的译文不得改动。
+6. 阅读命令报告的 `translation_tasks` 目录下每一个 JSON 文件，查看旧译文复用结果。
+7. 在命令报告的 `translations` 目录补全 `target: null`，保留既有译文及每个片段的 ID、
+   原文和 `source_hash`。同一 Zotero 条目和 PDF SHA-256 的旧产物，可按角色、原文、
+   原文哈希及受保护标记精确复用经校验的唯一译文。
 8. 不翻译公式、代码、URL、引用标记或参考文献条目。受保护 token 必须逐字保留。
    术语须保持一致，并在第一次实质性出现时在中文术语后附英文原词。
-9. 先运行 `pixi run pdf2html build --job <job-id>`，再运行
-   `pixi run pdf2html verify --job <job-id>`。
-10. 渲染有代表性的 PDF 页面，并在桌面宽度和 `1024 CSS px` 平板横屏宽度下检查最终
-    页面。发现缺陷后必须修复并重新核验，才能报告完成。
+9. 运行 `pixi run pdf2html build --job <job-id>` 生成候选，再用
+   `pixi run pdf2html verify --job <job-id>` 校验。
+10. 用 `pixi run pdf2html serve --job <job-id> --host 127.0.0.1` 预览候选，对照有代表性的
+    源 PDF 页面，在 `1024` 和 `1440 CSS px` 下检查双语页面。发现缺陷后修复并重新核验。
+11. 用 `pixi run pdf2html publish --job <job-id>` 发布。已有正式归档时，先阅读锚点和修订
+    差异，再按用户授权使用 `--replace-revision <旧修订号>` 显式替换。
 
 视觉检查使用项目的 `render-pdf` 和 `render-web` 命令；WSL 网页截图使用本地安装的
 Playwright Chromium。首次安装运行 `pixi run install-browser`。
 
-处理合集或标签时必须逐篇完成。一篇论文失败不得丢弃已经完成的任务；当记录的源哈希
-仍然一致时，应复用现有解析和翻译产物。
+处理合集或标签时逐篇完成。新版解析按源 PDF、MinerU 版本、档位、运行配置和权重复用，
+其他论文的成功结果在单篇处理失败后仍可继续使用。旧归档和原 PDF 副本继续供阅读器使用，
+重新解析由新版任务完成，版面与文本校订以新版块为准。
 
 ## 学习仓库管理
 
@@ -81,8 +86,8 @@ Playwright Chromium。首次安装运行 `pixi run install-browser`。
   无法使用块锚点时须注明 PDF 页码。
 - 每项关键证据必须明确标为“论文报告”“个人推断”或“已复现”。未经人工审阅的模型
   输出不得标记为已审阅知识。
-- 新论文通过构建、确定性校验和视觉检查后，应更新论文索引；不应为尚未阅读的论文
-  自动生成结论性笔记。
+- 新论文经校验并发布后更新论文索引。只有实际读过论文并核对证据后，才能为其编写结论性
+  笔记。
 
 ## 代码、验证与提交
 

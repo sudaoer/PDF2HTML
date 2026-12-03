@@ -472,6 +472,8 @@ def test_crop_document_caption_correction_preview_and_bundle(
     job_dir = tmp_path / ".work/jobs/source-crop"
     job_dir.mkdir(parents=True)
     (job_dir / "source.pdf").write_bytes(source_pdf.read_bytes())
+    middle_path = job_dir / "middle_json.json"
+    atomic_write_json(middle_path, {})
     atomic_write_json(job_dir / "layout_overrides.json", overrides.model_dump(mode="json"))
     atomic_write_json(job_dir / "text_corrections.json", corrections.model_dump(mode="json"))
     manifest = JobManifest(
@@ -482,10 +484,14 @@ def test_crop_document_caption_correction_preview_and_bundle(
         workspace=str(tmp_path),
         metadata=metadata,
         source=source,
-        mineru=MinerURecord(content_list_path=relative_to(content, tmp_path)),
+        mineru=MinerURecord(
+            content_list_path=relative_to(content, tmp_path),
+            middle_json_path=relative_to(middle_path, tmp_path),
+        ),
     )
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(cli, "_root", lambda: tmp_path)
+        monkeypatch.setattr(cli, "_verify_job_parse", lambda manifest: None)
         assert cli._write_layout(manifest)["status"] == "passed"
         reviewed = Document.model_validate(
             json.loads((tmp_path / manifest.layout_document_path).read_text())
@@ -506,7 +512,8 @@ def test_crop_document_caption_correction_preview_and_bundle(
         layout_path.write_bytes(original_layout)
         runner = CliRunner()
         assert runner.invoke(cli.app, ["finalize-layout", "--job", manifest.job_id]).exit_code == 0
-        for path in (job_dir / "translations").glob("part-*.json"):
+        finalized = cli._load_manifest(manifest.job_id)
+        for path in (tmp_path / finalized.translation_dir).glob("part-*.json"):
             payload = json.loads(path.read_text())
             for entry in payload["translations"]:
                 entry["target"] = entry["source"]

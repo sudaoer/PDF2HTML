@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+JOB_SCHEMA_VERSION = 6
+
 
 class PaperMetadata(BaseModel):
     title: str
@@ -29,15 +31,16 @@ class SourceReference(BaseModel):
 
 class MinerURecord(BaseModel):
     version: str = ""
-    backend: str = "hybrid-engine"
-    effort: str = "medium"
+    tier: str = ""
+    parse_key: str = ""
+    result_sha256: str = ""
     command: list[str] = Field(default_factory=list)
     content_list_path: str = ""
     middle_json_path: str = ""
 
 
 class JobManifest(BaseModel):
-    schema_version: int = 5
+    schema_version: int = JOB_SCHEMA_VERSION
     job_id: str
     created_at: str
     updated_at: str
@@ -53,12 +56,15 @@ class JobManifest(BaseModel):
     layout_overrides_path: str = ""
     layout_input_hash: str = ""
     layout_document_hash: str = ""
+    layout_report_hash: str = ""
     translation_task_dir: str = ""
     translation_dir: str = ""
     translation_reuse_report: str = ""
     bundle_path: str = ""
     bundle_revision: str = ""
     verification_report_path: str = ""
+    published_bundle_path: str = ""
+    published_revision: str = ""
     warnings: list[str] = Field(default_factory=list)
     error: str = ""
 
@@ -68,8 +74,10 @@ def migrate_job_manifest(payload: Any) -> dict[str, Any]:
         raise ValueError("Job manifest must be a JSON object.")
     migrated = dict(payload)
     version = int(migrated.get("schema_version", 1))
-    if version > 5:
+    if version > JOB_SCHEMA_VERSION:
         raise ValueError(f"Unsupported job manifest schema: {version}")
+    if version == JOB_SCHEMA_VERSION:
+        return migrated
     if version < 3:
         migrated.setdefault("bundle_path", "")
         migrated.setdefault("bundle_revision", "")

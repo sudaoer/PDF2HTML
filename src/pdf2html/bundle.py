@@ -383,8 +383,10 @@ def build_bundle(
     *,
     content_list_path: Path,
     library_root: Path,
+    paper_id: str | None = None,
 ) -> BundleBuildResult:
-    paper_id = f"{slugify(document.metadata.title)}-{document.source.item_key.lower()}"
+    if paper_id is None:
+        paper_id = f"{slugify(document.metadata.title)}-{document.source.item_key.lower()}"
     read_shelf_metadata(library_root, paper_id)
     paper_dir = library_root / "papers" / paper_id
     first_build = not (paper_dir / "paper.json").exists()

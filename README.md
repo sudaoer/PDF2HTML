@@ -1,19 +1,47 @@
 # PDF2HTML
 
-PDF2HTML 是一个由 Codex 运行的本地工作流，用于把 Zotero 中的论文转换为面向电脑和平板横屏等宽屏设备的离线双语阅读页面。网页正式支持宽度不低于 `1024 CSS px` 的视口；更窄的窗口或手机仅尽力显示，不承诺布局效果，也不纳入验收。Zotero 始终保持只读，MinerU 在本地 NVIDIA GPU 上运行，由当前活跃的 Codex 会话提供忠实可靠的英文到简体中文翻译。
+PDF2HTML 是一个由 Codex 运行的本地工作流，用于把 Zotero 中的论文转换为离线双语阅读页面。阅读器面向电脑和平板横屏，正式支持 `1024 CSS px` 及以上的视口宽度。Zotero 提供只读来源，MinerU 在本地解析 PDF，当前活跃的 Codex 会话将英文译成简体中文。
 
 ## 环境准备
 
 ```powershell
 pixi install
-pnpm install --frozen-lockfile
-pnpm build
 pixi run install-browser
-pixi run pdf2html preflight
 ```
 
-Python 与 MinerU 依赖由 Pixi 管理；Vue 前端只使用 pnpm。仓库已提交可直接运行的
-Vue distribution，`pnpm build` 用于前端开发后刷新这些资源。
+Pixi 锁定 Python 3.12 和 MinerU 4.3.0。默认环境使用 NVIDIA GPU，也可用 `pixi install -e cpu`
+安装独立 CPU 环境。仓库包含可直接运行的 Vue 构建产物。修改前端时用
+`pnpm install --frozen-lockfile` 安装依赖，再用 `pnpm build` 刷新构建产物。
+
+### 准备 MinerU 权重
+
+权重默认位于用户目录下的 `~/.mineru/models`。自定义位置时，用 `PDF2HTML_MINERU_MODEL_DIR`
+指定 PDF2HTML 的权重目录，为 MinerU 的准备命令将 `MINERU_MODEL_BASE_DIR` 设为同一目录。
+可用 `uv tool install modelscope-hub` 安装 ModelScope CLI。先用 `modelscope download` 下载到
+模型目录中的仓库短名子目录，再由 `mineru-kit models download` 补齐并登记文件，最后执行
+`mineru-kit models verify`。
+
+| 环境 | 小模型后端 | 视觉语言模型引擎 | ModelScope 仓库 |
+| --- | --- | --- | --- |
+| WSL 或 Linux CUDA | `torch` | `vllm` | `OpenDataLab/MinerU-4_models_torch`、`OpenDataLab/MinerU2.5-Pro-2605-1.2B` |
+| Windows 原生 CUDA | `torch` | `lmdeploy` | `OpenDataLab/MinerU-4_models_torch`、`OpenDataLab/MinerU2.5-Pro-2605-1.2B` |
+| CPU | `onnx` | `llama-cpp` | `OpenDataLab/MinerU-4_models_onnx`、`jinzhenj/MinerU2.5-Pro-2605-1.2B-GGUF` |
+
+WSL 的 `standard` 使用 Torch 小模型和 vLLM。权重下载和预检使用同一个模型目录。
+
+```bash
+export MINERU_MODEL_BASE_DIR="${PDF2HTML_MINERU_MODEL_DIR:-$HOME/.mineru/models}"
+modelscope download OpenDataLab/MinerU-4_models_torch --local-dir "$MINERU_MODEL_BASE_DIR/MinerU-4_models_torch"
+modelscope download OpenDataLab/MinerU2.5-Pro-2605-1.2B --local-dir "$MINERU_MODEL_BASE_DIR/MinerU2.5-Pro-2605-1.2B"
+pixi run mineru-kit models download --tier standard --small-backend torch --vlm-engine vllm --source modelscope
+pixi run mineru-kit models verify --tier standard --small-backend torch --vlm-engine vllm
+pixi run pdf2html preflight --tier standard
+```
+
+WSL 默认使用 CUDA 13.0、Torch 2.11 和 vLLM 0.21。Windows 使用 cu128 和 LMDeploy 0.18，
+按表选择对应引擎，PowerShell 中用 `$env:MINERU_MODEL_BASE_DIR` 读取或设置模型目录。
+CPU 环境的权重命令和预检均使用 `pixi run -e cpu`。`basic` 和 `flash` 使用小模型，准备时
+选择 `--tier basic`，只下载对应的小模型仓库。`advanced` 共用 `standard` 的权重。
 
 ### 在 WSL 中运行
 
@@ -47,19 +75,21 @@ knowledge_root = '../../Research/knowledge'
 `'/home/<user>/Research/knowledge'`；若学习仓库保存在 Windows 的 `C:` 盘，
 则使用 `'/mnt/c/Users/<user>/Documents/Research/knowledge'`。
 
-`build`、`verify` 和 `serve` 使用同一个 `<knowledge-root>/library`。学习仓库内部保留
+`publish` 和默认的 `serve` 使用 `<knowledge-root>/library`。`build`、`verify` 和
+`serve --job <job-id>` 在当前任务目录内构建、校验和预览候选归档。学习仓库内部保留
 `library/papers/`、`notes/`、`knowledge/`、`projects/`、`inbox/` 和 `templates/`，因此
 论文与知识条目的相对链接不依赖 PDF2HTML 工具目录的位置。阅读器只暴露论文库，人工
 笔记仍通过 Markdown 编辑器阅读。
 
 迁移已有学习仓库时，应整体保留 `.git` 和内部目录，先记录文件哈希，再核对迁移后的
-内容。已有 `.work/jobs/*/manifest.json` 中的 `bundle_path` 也须在核验映射后更新到新
-位置，并重新运行 `verify`；仅改变配置不会自动迁移文件或重写任务记录。不要手工修改
-生成的论文 bundle。`.work/` 中的审阅布局、翻译和来源副本仍需保留，以便复用和重建。
+内容。复制完成后更新 `knowledge_root` 或 `PDF2HTML_KNOWLEDGE_ROOT`。已有归档沿用原路径、
+Markdown、`paper.json` 和媒体格式。保留旧 `.work/jobs/` 中的 PDF 与译文，供原件定位和译文
+复用。重跑论文时用 `prepare` 创建新版任务，在新版块上重新审阅和校订。
 
 ## Zotero 连接
 
-预检（preflight）必须报告 Zotero API 版本 3、MinerU、Poppler、启用 CUDA 的 PyTorch 以及预期的 GPU。Zotero 必须处于运行状态，并启用 **设置（Settings）> 高级（Advanced）> 允许此计算机上的其他应用程序与 Zotero 通信（Allow other applications on this computer to communicate with Zotero）**。
+`preflight` 检查 Zotero API 版本 3、Poppler、MinerU 的档位、引擎、设备及权重。GPU 环境会
+检查 CUDA。Zotero 必须处于运行状态，并启用 **设置（Settings）> 高级（Advanced）> 允许此计算机上的其他应用程序与 Zotero 通信（Allow other applications on this computer to communicate with Zotero）**。
 
 ## 论文工作流
 
@@ -77,9 +107,19 @@ pixi run pdf2html prepare --collection "Reading Queue"
 pixi run pdf2html prepare --tag pdf2html
 ```
 
-`prepare` 会将每份 PDF 复制到 `.work/jobs/` 下，运行 MinerU，执行保守的结构归一化，并生成源语言布局预览和 `layout_report.json`。此阶段不会生成翻译任务。Codex 必须先对照源 PDF、MinerU 块，以及桌面和 `1024 CSS px` 平板横屏宽度的预览完成版面审查；常见组合图和页注由确定性代码处理，特殊情况写入带哈希前置条件的 `layout_overrides.json`。
+`prepare --tier` 支持 `flash`、`basic`、`standard`、`advanced`，默认 `standard`。例如，可用
+`pixi run -e cpu pdf2html prepare --item CI7QK99V --tier basic` 在 CPU 环境处理论文。
+批量选择器逐篇处理。再次运行时会按 PDF、MinerU 版本、档位、运行配置和权重复用已校验的
+解析结果。`--force-parse` 强制重跑，失败时保留上次成功结果。
 
-标题归一化会同时哈希 MinerU 的 content list 与 `middle.json` 行级结构。论文元数据标题是唯一的 `h1`，正文主节从 `h2` 开始；`layout_report.json` 的 `heading_outline` 会列出每个标题的原始层级、最终层级、对齐方式和判定来源。自动判定优先使用明确的十进制编号与可信 MinerU 层级，只有在栏内居中/左对齐证据形成稳定分组时才推断 `h2`/`h3`。
+`prepare` 将 PDF 复制到 `.work/jobs/<job-id>/source.pdf`，由本地 MinerU 解析全部页面，
+保存 Middle JSON、Content List V2 和媒体。命令报告源语言布局预览和 `layout_report.json`
+的路径。对照源 PDF、MinerU 块和 `1024`、`1440 CSS px` 的预览完成版面审查后，再锁定布局
+并开始翻译。组合图、页注等可从带哈希前置条件的校订文件修正。
+
+论文元数据标题是唯一的 `h1`，正文主节从 `h2` 开始。`layout_report.json` 的
+`heading_outline` 给出原始层级、最终层级、对齐方式和判定依据。解析块提供层级和位置，
+可唯一匹配的 PDF 文本行可辅助标题拆分，证据不足的情况交由人工复核。
 
 数学伪代码使用独立的 `algorithm` 块：保留原有行序、缩进和行号，逐行渲染公式，
 自然语言进入翻译任务。MinerU 标为普通代码的算法，须对照源 PDF 后通过
@@ -89,7 +129,7 @@ pixi run pdf2html prepare --tag pdf2html
 目标。该操作核对每个原块的指纹，按文档顺序保留首块 ID，并记录原块 ID、页码与
 bbox；不接受图分组的图注、标签和裁图参数。合并后的正文仍通过独立文本校正核对。
 
-修改或新增 override 后重新生成预览：
+将 `layout_overrides.json` 放在 `.work/jobs/<job-id>/` 下，修改后用 `layout` 重新生成预览。
 
 ```powershell
 pixi run pdf2html layout --job <job-id>
@@ -112,7 +152,7 @@ pixi run pdf2html layout --job <job-id>
       ],
       "caption_from": "<block-id>",
       "layout": "auto",
-      "reason": "Confirmed against the source PDF"
+      "reason": "已对照源 PDF 核对"
     }
   ]
 }
@@ -154,7 +194,7 @@ CLI 的 `build` 和 `verify` 会对照已审阅文档与源 PDF 重现裁图；�
       "target": {"id": "<block-id>", "page": 0, "bbox": [0, 0, 0, 0], "block_hash": "<hash>"},
       "field": "source",
       "value": "<checked text>",
-      "reason": "Checked against source PDF page 1"
+      "reason": "已对照源 PDF 第 1 页核对"
     }
   ]
 }
@@ -172,23 +212,34 @@ CLI 的 `build` 和 `verify` 会对照已审阅文档与源 PDF 重现裁图；�
 pixi run pdf2html finalize-layout --job <job-id>
 ```
 
-`finalize-layout` 会按角色、源文本和源哈希复用唯一匹配的旧译文，归档旧翻译文件，并在 `translation_tasks/` 与 `translations/` 中写入和当前结构完全对齐的 JSON。Codex 只需填写剩余的 `target: null`，同时保留片段 ID、源文本、源哈希、公式、URL、DOI 字符串和引文标记。
+`finalize-layout` 会从同一 Zotero 条目、同一 PDF SHA-256 的已验证归档或旧任务翻译文件
+读取译文。仅当片段角色、原文、原文哈希、受保护标记及其出现次数匹配，且有效译文唯一时
+才预填。复用报告记录复用、冲突和待译数量。查看命令给出的 `translation_tasks` 和
+`translations` 路径，填写剩余的 `target: null`，保留片段 ID、源文本、源哈希、公式、URL、
+DOI 字符串和引文标记。
 
-使用以下命令完成一个任务（job）：
+`build` 在任务目录中生成 `paper.en.md`、`paper.zh-CN.md`、自包含的 `paper.json` 和
+内容寻址的 `media/`。用 `verify` 校验候选归档，并在现有阅读器中预览。
 
 ```powershell
 pixi run pdf2html build --job <job-id>
 pixi run pdf2html verify --job <job-id>
+pixi run pdf2html serve --job <job-id> --host 127.0.0.1
+```
+
+完成确定性校验和视觉核验后，用 `publish` 发布归档，再用 `status` 查看任务状态。
+
+```powershell
+pixi run pdf2html publish --job <job-id>
 pixi run pdf2html status --job <job-id>
 ```
 
-`build` 在 `<knowledge-root>/library/papers/<paper-id>/` 写入可重复生成的 Markdown
-bundle：`paper.en.md`、`paper.zh-CN.md`、自包含的 `paper.json` 和内容寻址的
-`media/`。它不会在论文库目录生成 HTML。首次成功构建还会在
-`<knowledge-root>/library/shelf/<paper-id>.json` 独立记录 UTC 入库时间 `added_at`，
-重建保留原值，不改变论文内容及其 revision。`source` 为 `built` 的记录来自首次构建；
-`git_archive` 来自首次 Git 归档时间，是历史论文入库时间的近似值。缺失记录的论文
-不推定入库时间。
+`publish` 将首次发布的候选归档写入 `<knowledge-root>/library/papers/<paper-id>/`，在
+`library/shelf/<paper-id>.json` 记录 UTC 入库时间 `added_at`。历史 `git_archive` 记录
+使用首次 Git 归档时间作为入库时间的近似值。已有正式归档时，命令先报告
+旧、新修订号以及消失的锚点和同名锚点的内容差异。检查引用和批注后，用
+`pixi run pdf2html publish --job <job-id> --replace-revision <旧修订号>` 显式替换。替换保留
+原入库时间和可恢复的旧归档备份。
 
 启动只读本地书架：
 

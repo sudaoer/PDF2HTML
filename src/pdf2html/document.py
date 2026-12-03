@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import html
 import re
-from pathlib import Path
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
+from urllib.parse import unquote, urlsplit
 
+from .bundle_verify import TABLE_TAGS, _safe_raw_html
 from .headings import is_front_matter_duplicate, normalize_heading_structure
 from .layout import (
     SUBFIGURE_PREFIX,
@@ -32,6 +36,8 @@ PROTECTED_PATTERNS = [
     re.compile(r"(?<!\\)\$(?!\s).*?(?<!\s)(?<!\\)\$", re.DOTALL),
     re.compile(r"\\\[.*?\\\]", re.DOTALL),
     re.compile(r"\\\(.*?\\\)", re.DOTALL),
+    re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)"),
+    re.compile(r"(?<=\]\(<)[^<>\r\n]+(?=>\))"),
     re.compile(r"\[(?:\d+[a-z]?\s*[,;\-]?\s*)+\]"),
     re.compile(r"https?://[^\s)>]+"),
     re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE),
@@ -46,6 +52,8 @@ KEYWORD_MARKER = re.compile(
 MAX_KEYWORD_ITEMS = 32
 MAX_KEYWORD_ITEM_CHARS = 160
 UNORDERED_LIST_PREFIX = re.compile(r"^\s*(?:[-+*]|[•◦▪●○])\s+")
+LINK_LABEL_ENTITIES = str.maketrans({"[": "&#91;", "]": "&#93;", "\\": "&#92;"})
+TABLE_BLANK_LINE = re.compile(r"\r?\n[ \t]*(?:\r?\n[ \t]*)+")
 
 
 def _string(value: Any) -> str:
@@ -73,29 +81,134 @@ def _protected_tokens(text: str) -> list[str]:
     return ordered
 
 
-def _rich_text(value: Any) -> str:
+def _inline_code(text: str) -> str:
+    text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    padded = text.strip() and (text.startswith(("`", " ")) or text.endswith(("`", " ")))
+    return f"{fence} {text} {fence}" if padded else f"{fence}{text}{fence}"
+
+
+def _link_target(value: Any) -> str:
+    target = _string(value)
+    if any(character in "<>\\" or ord(character) < 32 for character in target):
+        return ""
+    try:
+        scheme = urlsplit(target).scheme
+    except ValueError:
+        return ""
+    return target if scheme in {"http", "https", "mailto", "tel", "ftp"} else ""
+
+
+def _rich_text(value: Any, *, link_label: bool = False) -> str:
     if isinstance(value, str):
-        return value
+        return value.translate(LINK_LABEL_ENTITIES) if link_label else value
     if isinstance(value, list):
-        return "".join(_rich_text(part) for part in value)
+        return "".join(_rich_text(part, link_label=link_label) for part in value)
     if not isinstance(value, dict):
         return ""
     kind = str(value.get("type") or value.get("item_type") or "")
     if kind.startswith("equation"):
         latex = _string(value.get("content") or value.get("math_content"))
         return f"${latex}$" if latex else ""
+    if kind == "code_inline" and isinstance(code := value.get("content"), str):
+        return _inline_code(code) if code else ""
+    if kind == "hyperlink":
+        children = value.get("children") or value.get("content")
+        target = _link_target(value.get("url"))
+        if target:
+            label = _rich_text(children, link_label=True) or target
+            return f"[{label}](<{target}>)"
+        return _rich_text(children, link_label=link_label)
+    if kind == "text" and isinstance(styles := value.get("style"), list):
+        tag = "sup" if "superscript" in styles else "sub" if "subscript" in styles else ""
+        if tag and isinstance(source := value.get("content"), str) and source.strip():
+            return f"<{tag}>{html.escape(source, quote=False)}</{tag}>"
     for key in ("content", "item_content", "paragraph_content", "title_content"):
         if key in value:
-            return _rich_text(value[key])
+            return _rich_text(value[key], link_label=link_label)
     return ""
 
 
 def _image_path(content: dict[str, Any]) -> str:
     source = content.get("image_source")
     if isinstance(source, dict):
-        path = _string(source.get("path"))
-        return "" if path.endswith(("/", "\\")) else path
+        path = unquote(_string(source.get("path")))
+        if not path or path.endswith(("/", "\\")):
+            return ""
+        relative = PurePosixPath(path)
+        if relative.is_absolute() or ".." in relative.parts or any(
+            char in path for char in ("\\", ":", "\x00")
+        ):
+            raise ValueError(f"Unsafe MinerU image path: {path!r}.")
+        return path
     return ""
+
+
+class _TableTextMarkup(HTMLParser):
+    """保留归档和阅读器支持的表格结构与单元格内容。"""
+
+    text_wrappers = {"b", "strong", "i", "em", "span", "u", "s", "p", "div"}
+    script_open = {"sub": "$_{", "sup": "$^{"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.stack: list[str] = []
+        self.unsupported = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "br":
+            self.parts.append(" ")
+            return
+        self.stack.append(tag)
+        if tag in TABLE_TAGS:
+            attributes = "".join(
+                f' {name}="{value}"'
+                for name, value in attrs
+                if tag in {"td", "th"}
+                and name in {"rowspan", "colspan"}
+                and value is not None
+                and re.fullmatch(r"[0-9]+", value)
+            )
+            self.parts.append(f"<{tag}{attributes}>")
+        elif tag in self.script_open:
+            self.parts.append(self.script_open[tag])
+        elif tag not in self.text_wrappers:
+            self.unsupported = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.stack or self.stack.pop() != tag:
+            self.unsupported = True
+        if tag in TABLE_TAGS:
+            self.parts.append(f"</{tag}>")
+        elif tag in self.script_open:
+            self.parts.append("}$")
+        elif tag in {"p", "div"}:
+            self.parts.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "br":
+            self.handle_starttag(tag, attrs)
+        else:
+            self.unsupported = True
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(html.escape(data, quote=False))
+
+
+def _table_markup(value: str) -> str:
+    if not re.match(r"<table[\s>]", value, re.IGNORECASE):
+        return ""
+    value = TABLE_BLANK_LINE.sub("\n", value)
+    if _safe_raw_html(value):
+        return value
+    parser = _TableTextMarkup()
+    parser.feed(value)
+    parser.close()
+    if parser.unsupported or parser.stack:
+        return ""
+    markup = "".join(parser.parts)
+    return markup if _safe_raw_html(markup) else ""
 
 
 def _normalize_v2_entry(raw: dict[str, Any], page_index: int) -> dict[str, Any]:
@@ -116,7 +229,16 @@ def _normalize_v2_entry(raw: dict[str, Any], page_index: int) -> dict[str, Any]:
     elif kind == "paragraph":
         normalized.update(type="text", text=_rich_text(content.get("paragraph_content")))
     elif kind == "equation_interline":
-        normalized.update(type="equation", text=_string(content.get("math_content")))
+        latex = _string(content.get("math_content"))
+        if latex:
+            normalized.update(type="equation", text=latex)
+        else:
+            asset = _image_path(content)
+            if not asset:
+                raise ValueError(
+                    f"MinerU formula on PDF page {page_index + 1} has no text or image."
+                )
+            normalized.update(type="image", img_path=asset, mineru_type=kind)
     elif kind in {"image", "chart"}:
         caption_key = "chart_caption" if kind == "chart" else "image_caption"
         footnote_key = "chart_footnote" if kind == "chart" else "image_footnote"
@@ -126,28 +248,38 @@ def _normalize_v2_entry(raw: dict[str, Any], page_index: int) -> dict[str, Any]:
             footnote=_rich_text(content.get(footnote_key)),
         )
     elif kind == "table":
+        body = _string(content.get("html") or content.get("content"))
+        markup = _table_markup(body)
+        asset = _image_path(content)
+        if body and not markup and not asset:
+            raise ValueError(
+                f"MinerU table on PDF page {page_index + 1} has no usable HTML or image."
+            )
         normalized.update(
-            table_body=_string(content.get("html") or content.get("content")),
+            table_body=markup,
             table_caption=_rich_text(content.get("table_caption")),
             table_footnote=_rich_text(content.get("table_footnote")),
-            img_path=_image_path(content),
+            img_path=asset,
+            image_fallback=bool(asset and not markup),
         )
     elif kind in {"code", "algorithm"}:
         normalized.update(
             code_body=_rich_text(content.get(f"{kind}_content")),
             code_caption=_rich_text(content.get(f"{kind}_caption")),
+            footnote=_rich_text(content.get(f"{kind}_footnote")),
         )
-    elif kind == "list":
-        items: list[str] = []
+    elif kind in {"list", "index"}:
         raw_items = content.get("list_items")
-        if isinstance(raw_items, list):
-            items = [_rich_text(item) for item in raw_items if _rich_text(item).strip()]
+        items = [_rich_text(item) for item in raw_items] if isinstance(raw_items, list) else []
         normalized.update(
+            type="list",
             list_items=items,
             sub_type="ref_text"
             if content.get("list_type") == "reference_list"
             else "text",
         )
+        if kind == "index":
+            normalized["mineru_type"] = kind
     elif kind == "page_header":
         normalized.update(type="header", text=_rich_text(content.get("page_header_content")))
     elif kind == "page_footer":
@@ -156,6 +288,12 @@ def _normalize_v2_entry(raw: dict[str, Any], page_index: int) -> dict[str, Any]:
         normalized.update(text=_rich_text(content.get("page_number_content")))
     elif kind == "page_footnote":
         normalized.update(text=_rich_text(content.get("page_footnote_content")))
+    elif kind == "page_aside_text":
+        normalized.update(
+            type="page_footnote",
+            text=_rich_text(content.get("page_aside_text_content")),
+            mineru_type=kind,
+        )
     else:
         normalized["text"] = _rich_text(content)
     return normalized
@@ -701,6 +839,7 @@ def build_document(
         primitive_blocks,
         metadata=metadata,
         middle_json_path=middle_json_path,
+        source_pdf=source_pdf,
     )
     nonempty_blocks, empty_count = _drop_empty_blocks(heading_blocks)
     repaired_blocks, caption_repair_count = _repair_displaced_figure_captions(
@@ -812,7 +951,7 @@ def _primitive_blocks(entries: list[dict[str, Any]]) -> list[DocumentBlock]:
         elif kind in {"image", "chart"}:
             rendered_kind = "figure"
         elif kind == "table":
-            rendered_kind = "table"
+            rendered_kind = "figure" if raw.get("image_fallback") else "table"
             source_text = _string(raw.get("table_body") or raw.get("content") or source_text)
         elif kind == "equation":
             rendered_kind = "equation"
@@ -837,7 +976,7 @@ def _primitive_blocks(entries: list[dict[str, Any]]) -> list[DocumentBlock]:
                 caption_source=caption,
                 footnote_source=footnote,
                 bbox=bbox,
-                extra={"mineru_type": kind},
+                extra={"mineru_type": raw.get("mineru_type") or kind},
             )
         )
     return blocks

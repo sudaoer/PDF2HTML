@@ -31,16 +31,34 @@ typer = ">=0.20,<1"
 
 [pypi-dependencies]
 fastapi = ">=0.116,<1"
-mineru = { version = ">=3.3,<4", extras = ["all"] }
+filelock = ">=3.20,<5"
 latex2mathml = ">=3.79,<4"
 playwright = ">=1.55,<2"
-
 uvicorn = ">=0.35,<1"
 
-[target.linux-64.pypi-dependencies]
-torch = { index = "https://download.pytorch.org/whl/cu130" }
-torchvision = { index = "https://download.pytorch.org/whl/cu130" }
+[feature.cuda.activation.env]
+PDF2HTML_MINERU_DEVICE = "cuda"
 
-[target.win-64.pypi-dependencies]
+[feature.cuda.pypi-dependencies]
+mineru = { version = "==4.3.0", extras = ["full"] }
+transformers = ">=5.10.1,<5.23"
+
+[feature.cuda.target.linux-64.pypi-dependencies]
+torch = { version = "==2.11.0", index = "https://download.pytorch.org/whl/cu130" }
+torchvision = { version = "==0.26.0", index = "https://download.pytorch.org/whl/cu130" }
+vllm = "==0.21.0"
+
+[feature.cuda.target.win-64.pypi-dependencies]
 torch = { index = "https://download.pytorch.org/whl/cu128" }
 torchvision = { index = "https://download.pytorch.org/whl/cu128" }
+lmdeploy = "==0.18.0"
+
+[feature.cpu.activation.env]
+PDF2HTML_MINERU_DEVICE = "cpu"
+
+[feature.cpu.pypi-dependencies]
+mineru = "==4.3.0"
+
+[environments]
+default = ["cuda"]
+cpu = ["cpu"]

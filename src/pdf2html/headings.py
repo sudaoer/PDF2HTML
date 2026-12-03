@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from typing import Any, cast
+from xml.etree import ElementTree
 
 from .models import DocumentBlock, PaperMetadata
 from .util import read_json
@@ -11,6 +15,10 @@ from .util import read_json
 FRONT_MATTER_ROLES = {"document_title", "abstract_heading", "abstract_body"}
 ALIGNMENT_TOLERANCE = 0.06
 NUMBERED_HEADING = re.compile(r"^\s*(?P<number>\d+(?:\.\d+)*)(?:[.)])?\s+(?=\S)")
+INVALID_XML_CONTROL_BYTES = bytes(value for value in range(32) if value not in b"\t\n\r")
+PDF_XML_TRANSLATION = bytes.maketrans(
+    INVALID_XML_CONTROL_BYTES, b" " * len(INVALID_XML_CONTROL_BYTES)
+)
 
 
 @dataclass(frozen=True)
@@ -25,6 +33,7 @@ class MiddleHeading:
     source: str
     bbox: list[float]
     lines: list[MiddleLine]
+    pdf_coordinates: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,16 +63,18 @@ def _bbox(value: Any) -> list[float]:
         result = [float(item) for item in value]
     except (TypeError, ValueError):
         return []
-    if result[0] >= result[2] or result[1] >= result[3]:
+    if not all(isfinite(item) for item in result) or (
+        result[0] >= result[2] or result[1] >= result[3]
+    ):
         return []
     return result
 
 
 def _middle_text(value: Any) -> str:
     if isinstance(value, str):
-        return value.strip()
+        return value
     if isinstance(value, list):
-        return "".join(_middle_text(item) for item in value).strip()
+        return "".join(_middle_text(item) for item in value)
     if not isinstance(value, dict):
         return ""
     content = value.get("content")
@@ -75,14 +86,107 @@ def _middle_text(value: Any) -> str:
     return ""
 
 
-def _load_middle_headings(path: Path | None) -> tuple[list[MiddleHeading], list[str]]:
+def _pdf_text_lines(source_pdf: Path) -> dict[int, list[MiddleLine]]:
+    executable = shutil.which("pdftotext")
+    if executable is None:
+        raise FileNotFoundError("Poppler pdftotext is missing from the active environment.")
+    result = subprocess.run(
+        [executable, "-enc", "UTF-8", "-cropbox", "-bbox-layout", str(source_pdf.resolve()), "-"],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    root = ElementTree.fromstring(result.stdout.translate(PDF_XML_TRANSLATION))
+    pages: dict[int, list[MiddleLine]] = {}
+    for page_index, page in enumerate(root.findall(".//{*}page")):
+        width = float(page.attrib["width"])
+        height = float(page.attrib["height"])
+        if not all(isfinite(dimension) and dimension > 0 for dimension in (width, height)):
+            continue
+        lines: list[MiddleLine] = []
+        for line in page.findall(".//{*}line"):
+            source = " ".join(word.text or "" for word in line.findall("{*}word")).strip()
+            bounds = _bbox([line.get(key) for key in ("xMin", "yMin", "xMax", "yMax")])
+            if source and bounds:
+                lines.append(
+                    MiddleLine(source, [
+                        1000 * bounds[0] / width,
+                        1000 * bounds[1] / height,
+                        1000 * bounds[2] / width,
+                        1000 * bounds[3] / height,
+                    ])
+                )
+        pages[page_index] = sorted(lines, key=lambda line: (line.bbox[1], line.bbox[0]))
+    return pages
+
+
+def _matching_pdf_lines(
+    source: str, bounds: list[float], page_lines: list[MiddleLine]
+) -> list[MiddleLine]:
+    lines = [
+        line for line in page_lines
+        if bounds[0] - 4 <= line.bbox[0] < line.bbox[2] <= bounds[2] + 4
+        and bounds[1] - 4 <= line.bbox[1] < line.bbox[3] <= bounds[3] + 4
+    ]
+    if any(left.bbox[3] > right.bbox[1] for left, right in zip(lines, lines[1:], strict=False)):
+        return []
+    extracted = " ".join(line.source for line in lines)
+    if " ".join(source.split()) != " ".join(extracted.split()):
+        return []
+    return lines
+
+
+def _load_docvortex_headings(
+    pages: list[Any], source_pdf: Path | None
+) -> tuple[list[MiddleHeading], list[str]]:
+    if source_pdf is None:
+        return [], ["Source PDF is unavailable for line-level heading repair."]
+    try:
+        pdf_lines = _pdf_text_lines(source_pdf)
+    except (
+        OSError, ValueError, KeyError, subprocess.SubprocessError, ElementTree.ParseError
+    ) as exc:
+        return [], [f"Source PDF line geometry is unavailable: {exc}"]
+    headings: list[MiddleHeading] = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("page_idx"), int):
+            continue
+        page_index = page["page_idx"]
+        blocks = page.get("blocks")
+        if not isinstance(blocks, list):
+            continue
+        for raw in blocks:
+            if not isinstance(raw, dict) or raw.get("type") not in {"doc_title", "paragraph_title"}:
+                continue
+            bounds = _bbox(raw.get("bbox"))
+            source = _middle_text(raw.get("content")).strip()
+            if not bounds or not source:
+                continue
+            normalized_bounds = [coordinate * 1000 for coordinate in bounds]
+            lines = _matching_pdf_lines(source, normalized_bounds, pdf_lines.get(page_index, []))
+            if lines:
+                headings.append(MiddleHeading(page_index, source, normalized_bounds, lines, True))
+    if not headings:
+        return [], ["MinerU heading boxes could not be matched to source PDF text lines."]
+    return headings, []
+
+
+def _load_middle_headings(
+    path: Path | None, source_pdf: Path | None
+) -> tuple[list[MiddleHeading], list[str]]:
     if path is None:
         return [], ["MinerU middle JSON is unavailable; line-level heading repair was skipped."]
     try:
         payload = read_json(path)
     except (OSError, ValueError) as exc:
         return [], [f"MinerU middle JSON could not be read: {exc}"]
-    if not isinstance(payload, dict) or not isinstance(payload.get("pdf_info"), list):
+    if not isinstance(payload, dict):
+        return [], ["MinerU middle JSON has an unsupported structure."]
+    if payload.get("schema") == "docvortex.middle" and payload.get("schema_version") == "2.0":
+        pages = payload.get("pages")
+        if isinstance(pages, list):
+            return _load_docvortex_headings(pages, source_pdf)
+    if not isinstance(payload.get("pdf_info"), list):
         return [], ["MinerU middle JSON has an unsupported structure."]
     headings: list[MiddleHeading] = []
     for page_index, page_raw in enumerate(cast(list[Any], payload["pdf_info"])):
@@ -101,7 +205,7 @@ def _load_middle_headings(path: Path | None) -> tuple[list[MiddleHeading], list[
             for line_raw in lines_raw:
                 if not isinstance(line_raw, dict):
                     continue
-                source = _middle_text(line_raw.get("spans"))
+                source = _middle_text(line_raw.get("spans")).strip()
                 line_bbox = _bbox(line_raw.get("bbox"))
                 if source and line_bbox:
                     lines.append(MiddleLine(source=source, bbox=line_bbox))
@@ -233,6 +337,11 @@ def _match_middle_heading(
     for index, candidate in enumerate(candidates):
         if index in used or candidate.page != block.page:
             continue
+        if candidate.pdf_coordinates and (
+            len(block.bbox) != 4
+            or any(abs(a - b) > 1.01 for a, b in zip(block.bbox, candidate.bbox, strict=True))
+        ):
+            continue
         if _normalized(candidate.source) == expected:
             used.add(index)
             return candidate
@@ -310,10 +419,11 @@ def normalize_heading_structure(
     *,
     metadata: PaperMetadata,
     middle_json_path: Path | None,
+    source_pdf: Path | None = None,
 ) -> tuple[list[DocumentBlock], dict[str, Any]]:
     result = [block.model_copy(deep=True) for block in blocks]
     warnings: list[str] = []
-    middle_headings, middle_warnings = _load_middle_headings(middle_json_path)
+    middle_headings, middle_warnings = _load_middle_headings(middle_json_path, source_pdf)
     warnings.extend(middle_warnings)
     used_middle: set[int] = set()
     line_map: dict[str, list[HeadingPiece]] = {}
@@ -432,7 +542,7 @@ def normalize_heading_structure(
     matched_count = len(matched_middle)
     if middle_headings and matched_count < len(line_map):
         warnings.append(
-            f"Matched {matched_count} of {len(line_map)} headings to MinerU line structure."
+            f"Matched {matched_count} of {len(line_map)} headings to source line geometry."
         )
     return rebuilt, {
         "automatic_heading_splits": split_count,
