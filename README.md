@@ -54,10 +54,10 @@ Zotero 返回的 `file:///C:/...` 附件地址会映射为 `/mnt/c/...`；附件
 从 Windows 浏览器访问 WSL 中启动的阅读服务时，使用
 `http://127.0.0.1:8765/`。
 
-## 学习仓库位置
+## 科研知识库位置
 
-PDF2HTML 保存工具代码和 `.work/` 中的解析、布局及翻译工作状态；论文 bundle、笔记和
-知识条目保存在外部独立 Git 学习仓库。两个仓库分别提交，不使用子模块或目录联接。
+PDF2HTML 保存工具代码和 `.work/` 中的解析、布局及翻译工作状态。论文 bundle、科研笔记和
+知识条目保存在外部独立的 Git 科研知识库。两个仓库分别提交，不使用子模块或目录联接。
 
 在工具仓库根目录创建不受 Git 跟踪的 `pdf2html.local.toml`：
 
@@ -72,16 +72,16 @@ knowledge_root = '../../Research/knowledge'
 配置，再执行构建或启动阅读器。
 
 在 WSL 中，`knowledge_root` 必须写成 WSL 可访问的 Linux 路径，例如
-`'/home/<user>/Research/knowledge'`；若学习仓库保存在 Windows 的 `C:` 盘，
+`'/home/<user>/Research/knowledge'`。若科研知识库保存在 Windows 的 `C:` 盘，
 则使用 `'/mnt/c/Users/<user>/Documents/Research/knowledge'`。
 
 `publish` 和默认的 `serve` 使用 `<knowledge-root>/library`。`build`、`verify` 和
-`serve --job <job-id>` 在当前任务目录内构建、校验和预览候选归档。学习仓库内部保留
+`serve --job <job-id>` 在当前任务目录内构建、校验和预览候选归档。科研知识库内部保留
 `library/papers/`、`notes/`、`knowledge/`、`projects/`、`inbox/` 和 `templates/`，因此
 论文与知识条目的相对链接不依赖 PDF2HTML 工具目录的位置。阅读器只暴露论文库，人工
 笔记仍通过 Markdown 编辑器阅读。
 
-迁移已有学习仓库时，应整体保留 `.git` 和内部目录，先记录文件哈希，再核对迁移后的
+迁移已有科研知识库时，应整体保留 `.git` 和内部目录，先记录文件哈希，再核对迁移后的
 内容。复制完成后更新 `knowledge_root` 或 `PDF2HTML_KNOWLEDGE_ROOT`。已有归档沿用原路径、
 Markdown、`paper.json` 和媒体格式。保留旧 `.work/jobs/` 中的 PDF 与译文，供原件定位和译文
 复用。重跑论文时用 `prepare` 创建新版任务，在新版块上重新审阅和校订。
